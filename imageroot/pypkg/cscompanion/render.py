@@ -71,7 +71,10 @@ def config_local(cfg, state=None, registering=False):
         # default would trust it from any IPv4 source.
         # log_level error: the access log would record every bouncer poll.
         data["api"] = {"server": {"listen_uri": "127.0.0.1:%d" % lapi, "use_forwarded_for_headers": True,
-                                  "trusted_proxies": ["127.0.0.1/32", "::1/128"], "log_level": "error"}}
+                                  "trusted_proxies": ["127.0.0.1/32", "::1/128"], "log_level": "error",
+                                  # Usage metrics only feed the Central API and warned every 30 minutes while it was
+                                  # unreachable; signals are shared only through the opt-in switch.
+                                  "disable_usage_metrics_export": True}}
         if registering:        # cscli needs the client section once, to register; at run time offline-start.sh adds it
             data["api"]["server"]["online_client"] = community_client(cfg, state, True)
     return yaml_doc(data)
@@ -110,7 +113,7 @@ def routers_parser(found):
     """Generated s02 parser: map Traefik router names to application kinds."""
     expr = "''"
     registered = {s['module'] for s in Store(state_dir()).list_sources()} if (state_dir()/'hybrid.db').exists() else set()
-    for kind in ("organizr", "gitea"):
+    for kind in ("organizr", "gitea", "vaultwarden", "adguard"):
         names = sorted(item["module"] + s for item in found.get(kind, []) if item['module'] not in registered for s in ROUTER_SUFFIXES)
         if names:
             expr = "evt.Meta.ns8_router in %s ? '%s' : (%s)" % (json.dumps(names), kind, expr)

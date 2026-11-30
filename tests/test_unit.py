@@ -43,6 +43,8 @@ class DiscoveryTests(unittest.TestCase):
         env("home/traefik1/.config/state/environment", "MODULE_ID=traefik1\nTRAEFIK_IMAGE=docker.io/traefik:v3.7.13\n")
         env("home/gitea2/.config/state/environment", "MODULE_ID=gitea2\nIMAGE_URL=ghcr.io/platypuschan/gitea-reworked:0.4.2\n")
         env("home/organizr1/.config/state/environment", "MODULE_ID=organizr1\nORGANIZR_RUNTIME_IMAGE=ghcr.io/platypuschan/organizr-runtime:x\n")
+        env("home/vaultwarden1/.config/state/environment", "MODULE_ID=vaultwarden1\nIMAGE_URL=ghcr.io/platypuschan/vaultwarden-reworked:0.1.6\n")
+        env("home/adguard1/.config/state/environment", "MODULE_ID=adguard1\nIMAGE_URL=ghcr.io/platypuschan/adguard-home:0.1.10\n")
         env("home/ntfy1/.config/state/environment", "MODULE_ID=ntfy1\nNTFY_IMAGE=x\n")
         # Loki runs its own Traefik proxy; seen on a real NS8 node.
         env("home/loki1/.config/state/environment", "MODULE_ID=loki1\nIMAGE_URL=ghcr.io/nethserver/loki:3.4.0\nTRAEFIK_IMAGE=docker.io/traefik:v3.7.11\n")
@@ -53,12 +55,14 @@ class DiscoveryTests(unittest.TestCase):
     def test_kinds_and_owners(self):
         with tempfile.TemporaryDirectory() as root:
             self.tree(root)
-            uids = {"traefik1": 1001, "gitea2": 1002, "organizr1": 1003, "loki1": 1004}
+            uids = {"traefik1": 1001, "gitea2": 1002, "organizr1": 1003, "loki1": 1004, "vaultwarden1": 1005, "adguard1": 1006}
             with mock.patch.object(discovery, "uid_of", side_effect=lambda m: uids.get(m)):
                 found = discovery.discover(root)
         self.assertEqual(found["traefik"], [{"module": "traefik1", "uid": 1001, "rootfull": False}])
         self.assertEqual([i["module"] for i in found["gitea"]], ["gitea2"])
         self.assertEqual([i["module"] for i in found["organizr"]], ["organizr1"])
+        self.assertEqual([i["module"] for i in found["vaultwarden"]], ["vaultwarden1"])
+        self.assertEqual([i["module"] for i in found["adguard"]], ["adguard1"])
         self.assertEqual(found["samba"], [{"module": "samba1", "uid": 0, "rootfull": True}])
         self.assertNotIn("ntfy", found)
 
@@ -104,6 +108,12 @@ class RenderTests(unittest.TestCase):
         expr = json.loads(text)["statics"][0]["expression"]
         self.assertIn('"gitea2-https@file"', expr)
         self.assertIn('"organizr1-http@file"', expr)
+        text = render.routers_parser({"vaultwarden": [{"module": "vaultwarden1"}], "adguard": [{"module": "adguard1"}]})
+        expr = json.loads(text)["statics"][0]["expression"]
+        self.assertIn("? 'vaultwarden'", expr)
+        self.assertIn('"vaultwarden1-https@file"', expr)
+        self.assertIn("'adguard'", expr)
+        self.assertNotIn("vaultwarden1-admin", expr, "only the application's own route, never an admin route name")
         self.assertEqual(json.loads(render.routers_parser({}))["statics"][0]["expression"], "''")
 
     def test_member_env_and_bouncer(self):

@@ -228,6 +228,20 @@ def unban(request):
             pass    # best effort: only narrows replay after an engine restart
 
 
+def community_status(cfg, entries):
+    """Community list state: enabled/sharing, entry count, and whether the Central API was reachable at the last probe."""
+    info = lifecycle.community_state()
+    health = lifecycle.community_health() if cfg["community_blocklist"] else {}
+    error = info.get("error", "")
+    if not error and health.get("ok") is False:
+        last = health.get("last_success")
+        error = "Central API unreachable: %s (last contact %s)" % (
+            health.get("error") or "no answer",
+            time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(last)) if last else "never")
+    return {"enabled": bool(cfg["community_blocklist"]), "sharing": bool(cfg["community_sharing"]), "error": error,
+            "reachable": health.get("ok"), "last_success": health.get("last_success"), "entries": entries}
+
+
 def get_status(_request):
     cfg = load_config()
     status = {"role": cfg["role"], "hub_url": cfg["hub_url"], "services": {}, "lapi": "", "sources": {}}
@@ -258,10 +272,7 @@ def get_status(_request):
     if status["lapi"] == "ok":
         alerts = lifecycle.cscli_json("decisions", "list", "--limit", "0")
         status["active_bans"] = sum(len(a.get("decisions") or []) for a in alerts)
-        info = lifecycle.community_state()
-        status["community"] = {"enabled": bool(cfg["community_blocklist"]), "sharing": bool(cfg["community_sharing"]),
-                               "error": info.get("error", ""),
-                               "entries": lifecycle.community_entries() if cfg["community_blocklist"] else 0}
+        status["community"] = community_status(cfg, lifecycle.community_entries() if cfg["community_blocklist"] else 0)
         if cfg['role']=='hub':
             status['members']=sum(not p['revoked'] and p['name']!=read_secret('sync_peer') for p in Store(state_dir()).list_peers())
     json.dump(status, sys.stdout)

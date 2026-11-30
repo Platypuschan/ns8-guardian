@@ -55,7 +55,7 @@ Design rationale: [docs/adr/0001-autonomous-hybrid.md](docs/adr/0001-autonomous-
 
 ## What is detected, and how
 
-Besides the application-specific rules (Gitea, Organizr, Samba, admin login and
+Besides the application-specific rules (Gitea, Organizr, Vaultwarden, AdGuard Home, Samba, admin login and
 registered application events) the engine ships the stock CrowdSec Hub rules,
 downloaded **at image build time** and stored in the engine image (never fetched at
 run time): `crowdsecurity/linux` (SSH brute force, slow brute force, refused
@@ -101,7 +101,21 @@ This is **not** a WAF: no request body inspection and no inline blocking.
 | Gitea web | Traefik access log: `POST /user/login` → 200 (a successful login returns 303) | 5 failures |
 | Gitea git / API | Traefik access log: bursts of 401 on `/api/…` or `*.git` | > 30 in a burst |
 | Organizr | Traefik access log: `POST /api/v2/login` → 401 | 5 failures |
+| Vaultwarden | Traefik access log: `POST /identity/connect/token` → 400 (wrong password or second factor; success is 200) | 7 failures in a burst, or a sustained rate above two per minute |
+| AdGuard Home | Traefik access log: `POST /control/login` → 403 (AdGuard's own lock-out answers 429 after the fifth failure, which the stock 403 rule would never reach) | 5 failures |
 | Samba (AD/SMB/LDAP) | Samba JSON authentication audit, failed statuses with a remote IP | 5 failures |
+
+Which applications need an adapter, and which are covered by the access log, is decided in
+[docs/application-detection.md](docs/application-detection.md).
+
+### Network requirements of the optional community list
+
+Local detection and enforcement work without any internet access. The opt-in community list needs outgoing
+access to `api.crowdsec.net` (HTTPS) and working DNS. A provider firewall in front of the node (for example a
+panel firewall that drops everything not allowed) must also allow what keeps the node's own network alive:
+DHCP (UDP 68 to 67, or the lease expires silently after its lifetime), NTP (UDP 123 both ways) and, for package
+updates, HTTP (TCP 80). If the Central API cannot be reached, the status page shows a warning with the time of the last
+contact; the check runs with the periodic refresh (about every two hours), and local protection is unaffected.
 
 ### Why the Traefik access log and not the application logs
 

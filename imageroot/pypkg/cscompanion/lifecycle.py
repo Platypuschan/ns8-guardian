@@ -242,6 +242,32 @@ def ensure_community(cfg):
     return False
 
 
+def community_health():
+    try:
+        return json.loads((state_dir() / "community-health.json").read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def probe_community(cfg):
+    """Record whether the Central API answers, so the status can tell an outage from a working list.
+
+    Registration succeeds once; afterwards nothing noticed that the pull had stopped (days without internet left the
+    status error empty). Only a registered, opted-in node contacts the Central API here."""
+    creds = state_dir() / "crowdsec_config" / render.CAPI_CREDENTIALS
+    path = state_dir() / "community-health.json"
+    if not cfg.get("community_blocklist") or not (creds.is_file() and creds.stat().st_size):
+        path.unlink(missing_ok=True)
+        return
+    now = time.time()
+    result = cscli("capi", "status", check=False, timeout=60)
+    old = community_health()
+    ok = result.returncode == 0
+    reason = " ".join(((result.stderr or result.stdout) or "no answer").split())[-300:]
+    atomic_write(path, json.dumps({"ok": ok, "checked_at": now, "last_success": now if ok else old.get("last_success"),
+                                   "error": "" if ok else reason}, sort_keys=True) + "\n", 0o600)
+
+
 def community_entries():
     """Number of active entries imported from the Central API (0 when disabled)."""
     result = cscli("decisions", "list", "--all", "--origin", "CAPI", "--limit", "0", "-o", "raw", check=False, timeout=120)

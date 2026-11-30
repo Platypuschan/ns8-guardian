@@ -161,6 +161,115 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
 
+class Health(unittest.TestCase):
+    """The Central API outage of 2026-11-26..29 left `community.error` empty: registration succeeded long before, so
+    nothing recorded that the daily pull had stopped. The refresh job now probes the Central API and the status shows it."""
+    setUp = Lifecycle.setUp
+    fake_cscli = Lifecycle.fake_cscli
+
+    def probe(self, ok, now, stderr='lookup api.crowdsec.net: network is unreachable'):
+        def run(*args, check=True, timeout=60):
+            self.calls.append(args)
+            return mock.Mock(returncode=0 if ok else 1, stdout='', stderr='' if ok else stderr)
+        with mock.patch.object(lifecycle, 'cscli', side_effect=run), mock.patch.object(lifecycle.time, 'time', return_value=now):
+            lifecycle.probe_community(cfg(community_blocklist=True))
+
+    def health(self):
+        return lifecycle.community_health()
+
+    def test_successful_probe_records_the_time(self):
+        self.creds.write_text('login: a\n')
+        self.probe(True, 1000.0)
+        self.assertEqual(self.calls, [('capi', 'status')])
+        self.assertEqual(self.health(), {'ok': True, 'checked_at': 1000.0, 'last_success': 1000.0, 'error': ''})
+
+    def test_failed_probe_keeps_the_last_success_and_records_the_reason(self):
+        self.creds.write_text('login: a\n')
+        self.probe(True, 1000.0)
+        self.probe(False, 5000.0)
+        h = self.health()
+        self.assertFalse(h['ok'])
+        self.assertEqual((h['checked_at'], h['last_success']), (5000.0, 1000.0))
+        self.assertIn('network is unreachable', h['error'])
+
+    def test_failure_text_is_bounded_and_single_line(self):
+        self.creds.write_text('login: a\n')
+        self.probe(False, 5000.0, stderr='x' * 900 + '\nsecond line')
+        self.assertLessEqual(len(self.health()['error']), 300)
+        self.assertNotIn('\n', self.health()['error'])
+
+    def test_recovery_clears_the_error(self):
+        self.creds.write_text('login: a\n')
+        self.probe(False, 5000.0)
+        self.probe(True, 6000.0)
+        self.assertEqual(self.health()['error'], '')
+        self.assertTrue(self.health()['ok'])
+
+    def test_disabled_or_unregistered_never_contacts_the_central_api(self):
+        self.creds.write_text('login: a\n')
+        with self.fake_cscli():
+            lifecycle.probe_community(cfg())                       # opt-out
+        self.assertEqual(self.calls, [])
+        self.creds.unlink()
+        with self.fake_cscli():
+            lifecycle.probe_community(cfg(community_blocklist=True))   # not registered
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.health(), {})
+
+    def test_opt_out_forgets_the_old_health(self):
+        self.creds.write_text('login: a\n')
+        self.probe(False, 5000.0)
+        with self.fake_cscli():
+            lifecycle.probe_community(cfg())
+        self.assertEqual(self.health(), {})
+
+    def test_status_reports_an_unreachable_central_api_as_error(self):
+        self.creds.write_text('login: a\n')
+        self.probe(True, 1000.0)
+        self.probe(False, 5000.0)
+        info = actions.community_status(cfg(community_blocklist=True), entries=17000)
+        self.assertEqual(info['entries'], 17000)
+        self.assertFalse(info['reachable'])
+        self.assertEqual(info['last_success'], 1000.0)
+        self.assertIn('network is unreachable', info['error'])
+        self.assertIn('1970-01-01', info['error'], 'the message names the last successful contact (UTC)')
+
+    def test_status_healthy_and_never_probed(self):
+        self.creds.write_text('login: a\n')
+        info = actions.community_status(cfg(community_blocklist=True), entries=5)
+        self.assertEqual((info['error'], info['reachable'], info['last_success']), ('', None, None))
+        self.probe(True, 1000.0)
+        info = actions.community_status(cfg(community_blocklist=True), entries=5)
+        self.assertEqual((info['error'], info['reachable'], info['last_success']), ('', True, 1000.0))
+
+    def test_registration_error_still_wins(self):
+        (self.state / 'community.json').write_text(json.dumps({'error': 'registration failed', 'failed_at': 1}))
+        info = actions.community_status(cfg(community_blocklist=True), entries=0)
+        self.assertEqual(info['error'], 'registration failed')
+
+    def test_refresh_job_probes_after_ensuring_the_registration(self):
+        from cscompanion import refresh
+        order = []
+        with mock.patch.object(refresh, 'load_config', return_value=cfg(community_blocklist=True)), \
+                mock.patch.object(refresh.lifecycle, 'module_id', return_value='guardian1'), \
+                mock.patch.object(refresh.render, 'render_all', return_value={'restart': False, 'reload': False, 'bouncer': False, 'found': {}}), \
+                mock.patch.object(refresh.lifecycle, 'ensure_community', side_effect=lambda c: order.append('ensure') or False), \
+                mock.patch.object(refresh.lifecycle, 'probe_community', side_effect=lambda c: order.append('probe')), \
+                mock.patch.object(refresh.lifecycle, 'apply_samba_audit'):
+            refresh.main()
+        self.assertEqual(order, ['ensure', 'probe'])
+
+
+class UsageMetrics(unittest.TestCase):
+    """CrowdSec queued usage metrics for the Central API and logged a warning every 30 minutes while it was
+    unreachable. Guardian shares signals only through its own opt-in switch, so the metrics export stays off."""
+    def test_export_is_disabled_for_hub_and_member(self):
+        for role in ('hub', 'member'):
+            with mock.patch.dict(os.environ, {'TCP_PORTS': '20001,20002', 'MODULE_ID': 'guardian1'}):
+                server = json.loads(render.config_local(cfg(role=role, hub_url='https://h.example.org/')))['api']['server']
+            self.assertIs(server['disable_usage_metrics_export'], True)
+
+
 class NoReplication(unittest.TestCase):
     def test_hub_sync_reads_local_decisions_only(self):
         text = (Path(__file__).resolve().parents[1] / 'imageroot/pypkg/cscompanion/sync.py').read_text()

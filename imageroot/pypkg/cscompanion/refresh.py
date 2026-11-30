@@ -24,6 +24,7 @@ def main():
         lifecycle.systemctl("restart", module + ".service")
         lifecycle.wait_lapi()
         lifecycle.wait_agent()
+    lifecycle.probe_community(cfg)
     lifecycle.apply_samba_audit(cfg, result["found"])
     if result["reload"] or result["restart"]:
         print("Log sources changed: %s" % {k: [i["module"] for i in v] for k, v in result["found"].items()}, file=sys.stderr)

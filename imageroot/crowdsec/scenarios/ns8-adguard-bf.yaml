@@ -1,0 +1,20 @@
+# AdGuard Home login brute force (failed login answers 403)
+{
+  "type": "leaky",
+  "name": "ns8/ns8-adguard-bf",
+  "description": "AdGuard Home login brute force (failed login answers 403)",
+  "filter": "evt.Meta.ns8_log == 'traefik' && evt.Meta.ns8_app == 'adguard' && evt.Meta.http_verb == 'POST' && evt.Meta.http_path == '/control/login' && evt.Meta.http_status == '403'",
+  "groupby": "evt.Meta.source_ip",
+  "capacity": 4,
+  "leakspeed": "2m",
+  "blackhole": "1m",
+  "labels": {
+    "service": "ns8",
+    "behavior": "http:bruteforce",
+    "classification": [
+      "attack.T1110"
+    ],
+    "label": "AdGuard Home login brute force (failed login answers 403)",
+    "remediation": true
+  }
+}
