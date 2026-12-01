@@ -249,23 +249,42 @@ def community_health():
         return {}
 
 
-def probe_community(cfg):
-    """Record whether the Central API answers, so the status can tell an outage from a working list.
+COMMUNITY_LOG_WINDOW = 6 * 3600
+COMMUNITY_ERROR_THRESHOLD = 3
+_CLOUD_ERROR = re.compile(r"level=error .*(api\.crowdsec\.net|central API|capi)", re.I)
 
-    Registration succeeds once; afterwards nothing noticed that the pull had stopped (days without internet left the
-    status error empty). Only a registered, opted-in node contacts the Central API here."""
+
+def probe_community(cfg):
+    """Record whether the engine reaches the Central API, read from the engine's own journal.
+
+    Never contacts the Central API: the first version ran `cscli capi status` on every refresh run (every 2 minutes),
+    and node2 started to get `API error: Forbidden` on pull, signals and metrics. Registration succeeds once;
+    afterwards only the engine's log shows that the pull stopped. Several errors within the window count as an
+    outage; one transient timeout does not."""
     creds = state_dir() / "crowdsec_config" / render.CAPI_CREDENTIALS
     path = state_dir() / "community-health.json"
     if not cfg.get("community_blocklist") or not (creds.is_file() and creds.stat().st_size):
         path.unlink(missing_ok=True)
         return
     now = time.time()
-    result = cscli("capi", "status", check=False, timeout=60)
-    old = community_health()
-    ok = result.returncode == 0
-    reason = " ".join(((result.stderr or result.stdout) or "no answer").split())[-300:]
-    atomic_write(path, json.dumps({"ok": ok, "checked_at": now, "last_success": now if ok else old.get("last_success"),
-                                   "error": "" if ok else reason}, sort_keys=True) + "\n", 0o600)
+    result = run(["journalctl", "-t", module_id(), "--since", "-%d seconds" % COMMUNITY_LOG_WINDOW, "--no-pager",
+                  "-o", "short-unix"], check=False, timeout=60)
+    if result.returncode:
+        return
+    errors = []
+    for line in result.stdout.splitlines():
+        if not _CLOUD_ERROR.search(line):
+            continue
+        try:
+            at = float(line.split(" ", 1)[0])
+        except ValueError:
+            continue
+        if now - COMMUNITY_LOG_WINDOW <= at <= now + 60:
+            errors.append((at, line))
+    last_at, last_line = max(errors) if errors else (None, "")
+    message = re.sub(r'^\S+ \S+ \S+: (time="[^"]*" )?', "", last_line)
+    atomic_write(path, json.dumps({"ok": len(errors) < COMMUNITY_ERROR_THRESHOLD, "checked_at": now, "errors": len(errors),
+                                   "last_error_at": last_at, "error": " ".join(message.split())[-300:]}, sort_keys=True) + "\n", 0o600)
 
 
 def community_entries():

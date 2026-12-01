@@ -114,8 +114,8 @@ Local detection and enforcement work without any internet access. The opt-in com
 access to `api.crowdsec.net` (HTTPS) and working DNS. A provider firewall in front of the node (for example a
 panel firewall that drops everything not allowed) must also allow what keeps the node's own network alive:
 DHCP (UDP 68 to 67, or the lease expires silently after its lifetime), NTP (UDP 123 both ways) and, for package
-updates, HTTP (TCP 80). If the Central API cannot be reached, the status page shows a warning with the time of the last
-contact; the check runs with the periodic refresh (about every two hours), and local protection is unaffected.
+updates, HTTP (TCP 80). If the engine's own log shows repeated errors from the Central API (three or more within six hours),
+the status page shows a warning with the time and text of the last error. The check reads the engine's journal with every refresh run (every two minutes) and never contacts the Central API itself. Local protection is unaffected.
 
 ### Why the Traefik access log and not the application logs
 

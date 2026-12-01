@@ -234,12 +234,11 @@ def community_status(cfg, entries):
     health = lifecycle.community_health() if cfg["community_blocklist"] else {}
     error = info.get("error", "")
     if not error and health.get("ok") is False:
-        last = health.get("last_success")
-        error = "Central API unreachable: %s (last contact %s)" % (
-            health.get("error") or "no answer",
-            time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(last)) if last else "never")
+        error = "Central API errors in the last %d h (%d, last at %s): %s" % (
+            lifecycle.COMMUNITY_LOG_WINDOW // 3600, health.get("errors", 0),
+            time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(health["last_error_at"])), health.get("error") or "no details")
     return {"enabled": bool(cfg["community_blocklist"]), "sharing": bool(cfg["community_sharing"]), "error": error,
-            "reachable": health.get("ok"), "last_success": health.get("last_success"), "entries": entries}
+            "reachable": health.get("ok"), "errors": health.get("errors"), "entries": entries}
 
 
 def get_status(_request):
