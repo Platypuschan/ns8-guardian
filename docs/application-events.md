@@ -22,9 +22,15 @@ Use the real timestamp and a newly generated UUID; the example timestamp is illu
 
 Use the module's **Event sources** page, or its NS8 `add-event-source` action with a source `name` and the owning `module`. Provisioning returns a source token and the local endpoint. Source tokens differ from member enrollment tokens. Store the source token once in a private file readable only by the producer user; never pass it as a command-line argument or include it in logs. Removing the source revokes further submissions.
 
-Provisioning first creates a pending source. It cannot authenticate and does not suppress the application's login fallback while service configuration or credential output is incomplete. Apply/output failure removes the registration and attempts recovery; interrupted pending sources remain visible and can be removed and recreated. After credential output is flushed, the source is activated. Its overlapping login fallback is suppressed on the next normal configuration refresh, not immediately; until that refresh the two paths can overlap. A stdout flush is not proof that a remote UI received the token. If delivery is lost, remove and recreate the source rather than assuming the secret is recoverable.
+Provisioning first creates a pending source. It cannot authenticate and does not suppress the application's login fallback while service configuration or credential output is incomplete. Apply/output failure removes the registration and attempts recovery; interrupted pending sources remain visible and can be removed and recreated. After credential output is flushed, the source is activated for ingestion only. Registration, activation and event receipt never suppress the application's login fallback, including on later refreshes or after an upgrade. A credential is not proof of working authentication coverage. A stdout flush is not proof that a remote UI received the token. If delivery is lost, remove and recreate the source rather than assuming the secret is recoverable.
 
-Registration does not install a hook or prove event delivery. Establish working delivery as part of that change and test positive/negative login controls. Generic web-scan detection is not provided (see README: the stock Traefik parser mis-attributes forwarded chains).
+Registration does not install a hook or prove event delivery. Establish working delivery as part of that change and test positive/negative login controls. Generic HTTP scanner detection remains on Guardian's trusted Traefik access-log parser, independently of event registration.
+
+## Fallback safety and overlap
+
+Source `active` is an authentication state, not an adapter health or coverage state. Existing active registrations also retain their HTTP-login rules on the next render/refresh after upgrading; no source re-enrollment or database migration is needed. There is deliberately no automatic takeover or health-based disabling in this version.
+
+HTTP-login scenarios and the auth-event scenario use separate detection buckets. The event UUID deduplicates event retries, not the same attempt observed through both HTTP and application events: overlapping sources can independently produce decisions for the same address. Do not describe this as exactly-once detection or a shadow mode. Before deploying a producer that overlaps existing rules, validate both policies and false-positive behavior; a future exclusive takeover needs explicit per-flow authority, acceptance controls and safe outage handling. Generic HTTP scanner rules must remain independent.
 
 ## Durable producer helper
 
@@ -67,7 +73,7 @@ The production worker waits for the actual Engine to hold the current acquisitio
 - Include IPv6 and the real trusted-proxy/CDN path.
 - A username containing newlines or `from <victim IP>` cannot alter the reported address.
 - Disconnect/restart the local receiver, queue failures, restart the adapter, then flush the same IDs successfully.
-- Verify the old login fallback is suppressed only for this module and unrelated service detection remains unchanged. Generic HTTP scanner detection exists only on the Traefik access log (see README), not through this event path.
+- Verify the existing login fallback remains enabled through registration, activation, event receipt, sender outage, restart and removal, and unrelated service detection remains unchanged. Generic HTTP scanner detection exists only on the Traefik access log (see README), not through this event path.
 - Demonstrate an actual CrowdSec decision and packet drop, plus an unblocked client control. A successful POST is not a ban test.
 
 No application hook in a sibling repository is installed by this development change. Do not describe registering an event source as end-to-end protection for that application until its adapter passes these checks.
