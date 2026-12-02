@@ -10,7 +10,6 @@ import shutil
 
 from . import discovery
 from .common import changed_write, read_secret, state_dir
-from .hybrid import Store
 
 # Deliberately no crowdsecurity/traefik or base-http-scenarios: the stock
 # traefik-logs parser takes the last X-Forwarded-For element as the client, so a
@@ -104,6 +103,15 @@ def acquisition(found, root="/"):
             "journalctl_filter": ["CONTAINER_NAME=samba-dc", "_UID=%d" % item["uid"]],
             "labels": {"type": "syslog", "ns8_source": "samba", "ns8_module": item["module"]},
         })
+    for item in found.get('gitea', []):
+        if item.get('rootfull', False) or item.get('uid') is None:
+            # This producer contract is a rootless systemd user unit only.
+            continue
+        docs.append({
+            'source': 'journalctl',
+            'journalctl_filter': ['_SYSTEMD_USER_UNIT=gitea-ssh-audit.service', '_UID=%d' % item['uid']],
+            'labels': {'type': 'ns8_gitea_ssh', 'ns8_source': 'gitea-ssh', 'ns8_module': item['module']},
+        })
     docs.append({'source':'file','filenames':['/var/log/ns8-events/auth.jsonl'],
                  'labels':{'type':'ns8_auth_event','ns8_source':'events'}})
     return "---\n".join(yaml_doc(d) for d in docs)
@@ -112,9 +120,11 @@ def acquisition(found, root="/"):
 def routers_parser(found):
     """Generated s02 parser: map Traefik router names to application kinds."""
     expr = "''"
-    registered = {s['module'] for s in Store(state_dir()).list_sources()} if (state_dir()/'hybrid.db').exists() else set()
+    # Source credentials authorize ingestion only. Neither registration nor a
+    # received event proves that every login flow is covered by a working adapter.
+    # Keep the existing login rules, including for previously registered sources.
     for kind in ("organizr", "gitea", "vaultwarden", "adguard"):
-        names = sorted(item["module"] + s for item in found.get(kind, []) if item['module'] not in registered for s in ROUTER_SUFFIXES)
+        names = sorted(item["module"] + s for item in found.get(kind, []) for s in ROUTER_SUFFIXES)
         if names:
             expr = "evt.Meta.ns8_router in %s ? '%s' : (%s)" % (json.dumps(names), kind, expr)
     return yaml_doc({

@@ -220,13 +220,13 @@ class OfflineTests(unittest.TestCase):
         self.assertIn('/^prepare_hub$/d', script.read_text())
 
 class EventTests(unittest.TestCase):
-    def test_registered_module_disables_only_router_auth_fallback(self):
+    def test_registered_module_keeps_router_auth_fallback_and_generic_detection(self):
         with tempfile.TemporaryDirectory() as state, patch.dict(os.environ,{'AGENT_STATE_DIR':state,'TCP_PORTS':'20001,20002,20003'}):
             hybrid=importlib.import_module('cscompanion.hybrid')
             hybrid.Store(Path(state)).add_source('gitea','gitea1')
             found={'gitea':[{'module':'gitea1'},{'module':'gitea2'}], 'traefik':[{'module':'traefik1','uid':1001}]}
             expr=json.loads(render.routers_parser(found))['statics'][0]['expression']
-            self.assertNotIn('gitea1-https',expr)
+            self.assertIn('gitea1-https',expr)
             self.assertIn('gitea2-https',expr)
             docs=[json.loads(x) for x in render.acquisition(found,'/nonexistent').split('---\n')]
             self.assertTrue(any(d['labels']['type']=='ns8_auth_event' for d in docs))

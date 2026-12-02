@@ -1,0 +1,23 @@
+name: ns8/gitea-ssh
+description: "Private OpenSSH completed failed sessions from the Gitea host audit unit"
+filter: >-
+  evt.Line.Labels.type == 'ns8_gitea_ssh'
+  && evt.Line.Labels.ns8_source == 'gitea-ssh'
+  && UnmarshalJSON(evt.Line.Raw, evt.Unmarshaled, 'ssh') in ['', nil]
+  && evt.Unmarshaled.ssh.schema == 'ns8.gitea.ssh.v1'
+  && evt.Unmarshaled.ssh.source_ip matches '^[0-9a-fA-F:.]+$'
+  && evt.Unmarshaled.ssh.id matches '^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+onsuccess: next_stage
+statics:
+  - meta: log_type
+    value: ns8_gitea_ssh_failed
+  - meta: service
+    value: gitea-ssh
+  - meta: source_ip
+    expression: evt.Unmarshaled.ssh.source_ip
+  - meta: ns8_event_id
+    expression: evt.Unmarshaled.ssh.id
+  - meta: ns8_module
+    expression: evt.Line.Labels.ns8_module
+  - target: evt.StrTime
+    expression: evt.Unmarshaled.ssh.occurred_at

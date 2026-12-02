@@ -143,7 +143,8 @@ strings. Each journal source is bound to the owning module's container name
 The hybrid event interface complements these logs. Use a native authentication
 hook when the application version supports one; otherwise use a separately
 reviewed structured-log adapter. NS8 lifecycle hooks do not themselves observe
-application logins. Source registration does not install or prove an adapter.
+application logins. Source registration does not install or prove an adapter and
+never disables the existing application-login fallback.
 
 ### Samba auditing
 
@@ -200,8 +201,9 @@ local decisions; unban acts locally (see above).
   `/v1/events` remains loopback-only and rejects forwarded requests.
 - Traefik logs `X-Forwarded-For` as the client address only from trusted
   frontend proxies; the host firewall cannot block clients behind a proxy.
-- Detection from the Traefik access log (not client-controlled application
-  logs) is kept for apps without an event adapter; see the table above.
+- Detection from the Traefik access log is retained even for registered event
+  sources. Credentials and event receipt never disable the application-login
+  fallback; see `docs/application-events.md` for overlap and takeover limits.
 
 ## Relation to Fail2ban Reworked
 

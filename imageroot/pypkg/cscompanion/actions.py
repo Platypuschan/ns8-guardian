@@ -139,13 +139,13 @@ def add_event_source(request):
         lifecycle.apply(load_config())
         json.dump({'name':request['name'],'module':request['module'],'token':token,'endpoint':source_endpoint()},sys.stdout)
         sys.stdout.flush()
-        # No second fallible lifecycle call after credential delivery. The next
-        # normal refresh suppresses fallback; until then both paths stay enabled.
+        # No second fallible lifecycle call after credential delivery. Activation
+        # authorizes ingestion only; the login fallback remains enabled.
         store.activate_source(request['name'], token)
     except BaseException as error:
         store.remove_source(request['name'])
         try:
-            # Re-render/reload restores the fallback suppressed by registration.
+            # Recover service configuration after the failed provisioning attempt.
             lifecycle.apply(load_config())
         except Exception as rollback_error:
             error.add_note('source removed; fallback recovery apply failed: ' + type(rollback_error).__name__)

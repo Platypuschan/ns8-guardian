@@ -1,0 +1,13 @@
+type: leaky
+name: ns8/gitea-ssh-bf
+description: "Repeated completed Gitea OpenSSH public-key authentication failures"
+filter: "evt.Meta.log_type == 'ns8_gitea_ssh_failed'"
+groupby: "evt.Meta.source_ip + '/' + evt.Meta.ns8_module"
+distinct: evt.Meta.ns8_event_id
+capacity: 4
+leakspeed: 10s
+blackhole: 1m
+labels:
+  service: gitea-ssh
+  type: bruteforce
+  remediation: true
