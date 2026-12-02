@@ -103,6 +103,15 @@ def acquisition(found, root="/"):
             "journalctl_filter": ["CONTAINER_NAME=samba-dc", "_UID=%d" % item["uid"]],
             "labels": {"type": "syslog", "ns8_source": "samba", "ns8_module": item["module"]},
         })
+    for item in found.get('gitea', []):
+        if item.get('rootfull', False) or item.get('uid') is None:
+            # This producer contract is a rootless systemd user unit only.
+            continue
+        docs.append({
+            'source': 'journalctl',
+            'journalctl_filter': ['_SYSTEMD_USER_UNIT=gitea-ssh-audit.service', '_UID=%d' % item['uid']],
+            'labels': {'type': 'ns8_gitea_ssh', 'ns8_source': 'gitea-ssh', 'ns8_module': item['module']},
+        })
     docs.append({'source':'file','filenames':['/var/log/ns8-events/auth.jsonl'],
                  'labels':{'type':'ns8_auth_event','ns8_source':'events'}})
     return "---\n".join(yaml_doc(d) for d in docs)
