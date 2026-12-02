@@ -65,6 +65,25 @@ The production worker waits for the actual Engine to hold the current acquisitio
 
 **Guarantee and limits.** At-least-once into the engine for events younger than the replay window; reading past an event is the strongest consumption signal obtainable without modifying CrowdSec. A crash exactly between the engine's read and the in-memory bucket update is covered by the replay (restart), not by a CrowdSec-side acknowledgement. Events older than the replay window whose bucket state was lost are not re-fed (their detection window has expired anyway). Not exactly-once. A control-server outage alone does not stop local acquisition. Verified by `tests/test_event_ack.py` (real SQLite, a real process holding a real fd for the probe script) and the hosted lab case `engine_restart_event_replay`.
 
+## Native application outbox import
+
+A Java or other native producer can hand immutable v1 envelopes to the host-side
+Python library using `Spool.enqueue_event(event_dict)`. It validates the exact
+schema, canonical UUID, UTC timestamp (up to six fractional digits), and unicast
+address. It preserves the producer's UUID and original timestamp; it never
+retimestamps retries. Equal retained events are idempotent even at capacity or
+in quarantine; changed content for the same retained UUID is rejected. Quarantine
+counts against capacity. There is no permanent identity history after an accepted
+item is flushed: a repeated import can be sent again, relying on the receiver's
+bounded deduplication rather than an exactly-once claim.
+
+Freshness remains the receiver's policy, so an old imported event is not silently
+discarded or changed by the helper. Explicit permanent receiver rejections retain
+the unchanged item in quarantine. The application-specific importer must bound
+and protect its own input files, reject symlinks/nonprivate files and malformed
+envelopes, and remove an input only after durable enqueue succeeds. This library
+method does not make an arbitrary application log trustworthy.
+
 ## Adapter acceptance before production
 
 - Wrong password produces exactly one event with the real client address.
