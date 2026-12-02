@@ -110,7 +110,7 @@ def acquisition(found, root="/"):
         docs.append({
             'source': 'journalctl',
             'journalctl_filter': ['_SYSTEMD_USER_UNIT=gitea-ssh-audit.service', '_UID=%d' % item['uid']],
-            'labels': {'type': 'ns8_gitea_ssh', 'ns8_source': 'gitea-ssh', 'ns8_module': item['module']},
+            'labels': {'type': 'syslog', 'ns8_source': 'gitea-ssh', 'ns8_module': item['module']},
         })
     docs.append({'source':'file','filenames':['/var/log/ns8-events/auth.jsonl'],
                  'labels':{'type':'ns8_auth_event','ns8_source':'events'}})

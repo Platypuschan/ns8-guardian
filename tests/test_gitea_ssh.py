@@ -15,7 +15,7 @@ class GiteaSSHTests(unittest.TestCase):
         ssh = [d for d in docs if d['labels'].get('ns8_source') == 'gitea-ssh']
         self.assertEqual(len(ssh), 1, 'dedicated Gitea SSH source missing')
         self.assertEqual(ssh[0]['journalctl_filter'], ['_SYSTEMD_USER_UNIT=gitea-ssh-audit.service', '_UID=1004'])
-        self.assertEqual(ssh[0]['labels']['type'], 'ns8_gitea_ssh')
+        self.assertEqual(ssh[0]['labels']['type'], 'syslog')  # journald delivers syslog-framed lines
         self.assertEqual(ssh[0]['labels']['ns8_module'], 'gitea-reworked4')
         self.assertNotIn('CONTAINER_NAME', json.dumps(ssh))
 
@@ -25,7 +25,7 @@ class GiteaSSHTests(unittest.TestCase):
         text = parser.read_text()
         self.assertIn("ns8.gitea.ssh.v1", text)
         self.assertIn("ns8_gitea_ssh_failed", text)
-        self.assertIn("ns8_gitea_ssh", text)
+        self.assertIn("gitea-ssh-audit", text)  # program of the host unit
         scenario = ROOT / 'imageroot/crowdsec/scenarios/ns8-gitea-ssh-bf.yaml'
         self.assertTrue(scenario.exists())
         self.assertIn('distinct: evt.Meta.ns8_event_id', scenario.read_text())
