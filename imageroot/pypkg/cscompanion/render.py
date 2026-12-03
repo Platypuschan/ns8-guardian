@@ -131,7 +131,8 @@ def routers_parser(found):
         "name": "ns8/router-apps",
         "description": "Map NS8 Traefik routers to application kinds (generated)",
         "filter": "evt.Meta.ns8_log == 'traefik'",
-        "onsuccess": "next_stage",
+        # No onsuccess=next_stage: it would end the s02 stage before crowdsecurity/whitelists
+        # (sorted after this file) and private-network clients could be banned.
         "statics": [{"meta": "ns8_app", "expression": expr}],
     })
 
