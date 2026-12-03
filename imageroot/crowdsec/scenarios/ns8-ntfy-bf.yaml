@@ -1,0 +1,22 @@
+# ntfy credential brute force (wrong password or token answers 401 on any path, GET or POST; ntfy never blocks the source).
+# 403 (no permission, also every anonymous request on a deny-all server) and 429 (ntfy's own rate limit) are not counted.
+# A client with a revoked token reconnects with a growing back-off (about every 2 minutes at the end): below the leak rate.
+{
+  "type": "leaky",
+  "name": "ns8/ns8-ntfy-bf",
+  "description": "ntfy credential brute force (wrong password or token answers 401)",
+  "filter": "evt.Meta.ns8_log == 'traefik' && evt.Meta.ns8_app == 'ntfy' && evt.Meta.http_status == '401'",
+  "groupby": "evt.Meta.source_ip",
+  "capacity": 8,
+  "leakspeed": "1m",
+  "blackhole": "1m",
+  "labels": {
+    "service": "ns8",
+    "behavior": "http:bruteforce",
+    "classification": [
+      "attack.T1110"
+    ],
+    "label": "ntfy credential brute force (wrong password or token answers 401)",
+    "remediation": true
+  }
+}

@@ -1,0 +1,20 @@
+# maubot management login brute force (failed admin login answers 401; maubot has no lock-out or rate limit)
+{
+  "type": "leaky",
+  "name": "ns8/ns8-maubot-bf",
+  "description": "maubot management login brute force (failed admin login answers 401)",
+  "filter": "evt.Meta.ns8_log == 'traefik' && evt.Meta.ns8_app == 'maubot' && evt.Meta.http_verb == 'POST' && evt.Meta.http_path == '/_matrix/maubot/v1/auth/login' && evt.Meta.http_status == '401'",
+  "groupby": "evt.Meta.source_ip",
+  "capacity": 5,
+  "leakspeed": "30s",
+  "blackhole": "1m",
+  "labels": {
+    "service": "ns8",
+    "behavior": "http:bruteforce",
+    "classification": [
+      "attack.T1110"
+    ],
+    "label": "maubot management login brute force (failed admin login answers 401)",
+    "remediation": true
+  }
+}

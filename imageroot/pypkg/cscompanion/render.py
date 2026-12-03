@@ -123,7 +123,7 @@ def routers_parser(found):
     # Source credentials authorize ingestion only. Neither registration nor a
     # received event proves that every login flow is covered by a working adapter.
     # Keep the existing login rules, including for previously registered sources.
-    for kind in ("organizr", "gitea", "vaultwarden", "adguard"):
+    for kind in ("organizr", "gitea", "vaultwarden", "adguard", "maubot", "ntfy"):
         names = sorted(item["module"] + s for item in found.get(kind, []) for s in ROUTER_SUFFIXES)
         if names:
             expr = "evt.Meta.ns8_router in %s ? '%s' : (%s)" % (json.dumps(names), kind, expr)

@@ -37,6 +37,19 @@ Traefik log of the last seven days.
   Keycloak's own brute-force lock-out is per user, not per address. A real hook exists (event listener SPI for
   `LOGIN_ERROR`), but it needs a Java provider in the IdP image and is the one place where an adapter would add
   something; decide when the IdP matters for exposure.
+- **maubot 0.6.0** (verified, local run of the pinned image): wrong admin login answers 401 on
+  `POST /_matrix/maubot/v1/auth/login` (same answer for an unknown user), success 200; 30 wrong logins in a row were all
+  answered 401, so there is no lock-out or rate limit. The stock 401 rule covers fast bursts (5 in 10 s) but not a slow
+  attacker; now `ns8/ns8-maubot-bf` (6 in a burst or above two per minute). Management tokens are signed with the
+  module's `unshared_secret` and never expire; that is a login-design question, not a detection one. Plugin webhooks
+  below `/plugin/` are plugin code and are not covered by this rule.
+- **ntfy 2.38.2** (verified, local run of the pinned image, `deny-all`): wrong password or unknown user answers 401 on any
+  path (GET included), a valid user without permission 403, every anonymous request 403, ntfy's own rate limit 429
+  after a burst of 60. The stock 401/403 rules count POST only, so GET with Basic authentication was not covered; now
+  `ns8/ns8-ntfy-bf` counts 401 on ntfy routes (9 in a burst or above one per minute). 403 and 429 are deliberately not
+  counted: they are the normal answer to a misconfigured or anonymous client. A client with a revoked token reconnects with
+  a growing back-off (about every two minutes at the end) and stays below the leak rate (replay case in the fixtures).
+  Not verified: how often real apps retry with a bad token.
 - **Samba, SSH**: already covered through their own audit/journal sources (no web path).
 
 ## Real traffic (node2, seven days, Traefik log)
