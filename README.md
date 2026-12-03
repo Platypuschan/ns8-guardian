@@ -55,7 +55,7 @@ Design rationale: [docs/adr/0001-autonomous-hybrid.md](docs/adr/0001-autonomous-
 
 ## What is detected, and how
 
-Besides the application-specific rules (Gitea, Organizr, Vaultwarden, AdGuard Home, Samba, admin login and
+Besides the application-specific rules (Gitea, Organizr, Vaultwarden, AdGuard Home, maubot, ntfy, Samba, admin login and
 registered application events) the engine ships the stock CrowdSec Hub rules,
 downloaded **at image build time** and stored in the engine image (never fetched at
 run time): `crowdsecurity/linux` (SSH brute force, slow brute force, refused
@@ -103,6 +103,8 @@ This is **not** a WAF: no request body inspection and no inline blocking.
 | Organizr | Traefik access log: `POST /api/v2/login` → 401 | 5 failures |
 | Vaultwarden | Traefik access log: `POST /identity/connect/token` → 400 (wrong password or second factor; success is 200) | 7 failures in a burst, or a sustained rate above two per minute |
 | AdGuard Home | Traefik access log: `POST /control/login` → 403 (AdGuard's own lock-out answers 429 after the fifth failure, which the stock 403 rule would never reach) | 5 failures |
+| maubot | Traefik access log: `POST /_matrix/maubot/v1/auth/login` → 401 (maubot has no lock-out or rate limit) | 6 failures in a burst, or a sustained rate above two per minute |
+| ntfy | Traefik access log: 401 on any ntfy path, GET or POST (wrong password or token); 403 and 429 are not counted | 9 failures in a burst, or a sustained rate above one per minute |
 | Samba (AD/SMB/LDAP) | Samba JSON authentication audit, failed statuses with a remote IP | 5 failures |
 
 Which applications need an adapter, and which are covered by the access log, is decided in
