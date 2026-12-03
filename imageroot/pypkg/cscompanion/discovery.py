@@ -34,7 +34,7 @@ def kind_of(env):
     """
     image = env.get("IMAGE_URL", "").lower().rsplit("/", 1)[-1].split(":", 1)[0].split("@", 1)[0]
     if image:
-        for kind in ("traefik", "samba", "gitea", "organizr"):
+        for kind in ("traefik", "samba", "gitea", "organizr", "vaultwarden", "adguard", "maubot", "ntfy"):
             if image == kind or image.startswith(kind + "-"):
                 return kind
         return None

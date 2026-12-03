@@ -12,7 +12,7 @@ cleanup() { "$engine" rm -f "$name" >/dev/null 2>&1 || true; "$engine" volume rm
 trap cleanup EXIT
 PYTHONPATH="$root/imageroot/pypkg" python3 -c '
 from cscompanion import render
-print(render.routers_parser({"gitea": [{"module": "gitea1"}], "organizr": [{"module": "organizr1"}]}), end="")' >"$work/ns8-router-apps.yaml"
+print(render.routers_parser({"gitea": [{"module": "gitea1"}], "organizr": [{"module": "organizr1"}], "vaultwarden": [{"module": "vaultwarden1"}], "adguard": [{"module": "adguard1"}], "maubot": [{"module": "maubot1"}], "ntfy": [{"module": "ntfy1"}]}), end="")' >"$work/ns8-router-apps.yaml"
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 metrics="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 printf '{"api": {"server": {"listen_uri": "127.0.0.1:%s"}}, "prometheus": {"listen_addr": "127.0.0.1", "listen_port": %s}}\n' "$port" "$metrics" >"$work/config.yaml.local"

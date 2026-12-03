@@ -8,10 +8,35 @@ import datetime as dt
 import ipaddress
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import stat
 import uuid
+
+
+def validate_import_event(item):
+    """Validate the v1 envelope locally; receiver owns freshness/replay policy."""
+    fields = {'schema_version', 'id', 'occurred_at', 'event', 'source_ip'}
+    if not isinstance(item, dict) or set(item) != fields:
+        raise ValueError('unknown or missing event field')
+    if type(item['schema_version']) is not int or item['schema_version'] != 1 or item['event'] != 'authentication_failed':
+        raise ValueError('unsupported event')
+    if not isinstance(item['id'], str) or len(item['id']) != 36 or str(uuid.UUID(item['id'])) != item['id']:
+        raise ValueError('id must be canonical UUID')
+    timestamp = item['occurred_at']
+    if not isinstance(timestamp, str) or not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z', timestamp):
+        raise ValueError('occurred_at must be UTC RFC3339')
+    dt.datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+    if not isinstance(item['source_ip'], str):
+        raise ValueError('source_ip must be a string')
+    ip = ipaddress.ip_address(item['source_ip'])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    if (ip.is_multicast or ip.is_unspecified or ip.is_loopback or ip.is_link_local or ip.is_reserved
+            or str(ip) == '255.255.255.255' or '%' in str(ip)):
+        raise ValueError('source_ip must be a non-loopback unicast IP')
+    return dict(item, source_ip=str(ip))
 
 
 class Spool:
@@ -50,8 +75,19 @@ class Spool:
         item = {'schema_version': 1, 'id': str(uuid.uuid4()),
                 'occurred_at': dt.datetime.now(dt.timezone.utc).isoformat().replace('+00:00', 'Z'),
                 'event': 'authentication_failed', 'source_ip': str(ip)}
+        return self.enqueue_event(item)
+
+    def enqueue_event(self, item):
+        """Durably import one application event without retimestamping/reidentifying it."""
+        item = validate_import_event(item)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            previous = db.execute('SELECT payload FROM events WHERE id=? UNION ALL SELECT payload FROM quarantine WHERE id=?',
+                                  (item['id'], item['id'])).fetchall()
+            if previous:
+                if any(json.loads(row[0]) != item for row in previous):
+                    raise ValueError('event identity is immutable')
+                return item
             if db.execute('SELECT (SELECT COUNT(*) FROM events)+(SELECT COUNT(*) FROM quarantine)').fetchone()[0] >= self.limit:
                 raise OverflowError('event spool is full; no existing event was discarded')
             db.execute('INSERT INTO events(id,payload) VALUES (?,?)', (item['id'], json.dumps(item)))

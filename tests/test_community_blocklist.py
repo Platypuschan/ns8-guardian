@@ -161,6 +161,140 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
 
+class Health(unittest.TestCase):
+    """The Central API outage of 2026-11-26..29 left `community.error` empty, and rc.18's first fix (`cscli capi status`
+    on every refresh run, i.e. every 2 minutes) logged in to the Central API ~700 times a day; node2 then got
+    `API error: Forbidden` on pull, signals and metrics. The health is therefore read from the engine's own journal and
+    never contacts the Central API."""
+    setUp = Lifecycle.setUp
+    fake_cscli = Lifecycle.fake_cscli
+    NOW = 2_000_000.0
+
+    def journal(self, *lines):
+        out = ''.join('%.6f node2 guardian1[1]: time="x" level=error msg="%s"\n' % (t, m) for t, m in lines)
+        def run(args, check=True, timeout=120, **kw):
+            self.calls.append(tuple(args))
+            return mock.Mock(returncode=0, stdout=out, stderr='')
+        return mock.patch.object(lifecycle, 'run', side_effect=run), mock.patch.object(lifecycle.time, 'time', return_value=self.NOW)
+
+    def probe(self, *lines):
+        r, t = self.journal(*lines)
+        with r, t:
+            lifecycle.probe_community(cfg(community_blocklist=True))
+
+    def test_never_contacts_the_central_api(self):
+        self.creds.write_text('login: a\n')
+        with self.fake_cscli():
+            self.probe()
+        self.assertFalse([c for c in self.calls if 'cscli' in c or 'capi' in c], self.calls)
+        self.assertEqual(self.calls[0][:2], ('journalctl', '-t'))
+        self.assertIn('guardian1', self.calls[0])
+
+    def test_no_cloud_errors_is_healthy(self):
+        self.creds.write_text('login: a\n')
+        self.probe()
+        h = lifecycle.community_health()
+        self.assertTrue(h['ok']); self.assertEqual(h['errors'], 0)
+
+    def test_repeated_forbidden_or_dns_errors_are_unhealthy(self):
+        self.creds.write_text('login: a\n')
+        e = 'capi pull top: get stream: Get https://api.crowdsec.net/v3/decisions/stream: API error: Forbidden'
+        self.probe((self.NOW - 7000, e), (self.NOW - 5000, 'capi metrics: failed: Post https://api.crowdsec.net/v3/metrics/: API error: Forbidden'), (self.NOW - 3000, e))
+        h = lifecycle.community_health()
+        self.assertFalse(h['ok'])
+        self.assertEqual((h['errors'], h['last_error_at']), (3, self.NOW - 3000))
+        self.assertIn('Forbidden', h['error'])
+
+    def test_a_single_transient_error_is_not_an_outage(self):
+        self.creds.write_text('login: a\n')
+        self.probe((self.NOW - 100, 'sending signal to central API: while performing request: context deadline exceeded'))
+        self.assertTrue(lifecycle.community_health()['ok'])
+        self.assertEqual(lifecycle.community_health()['errors'], 1)
+
+    def test_unrelated_errors_are_ignored(self):
+        self.creds.write_text('login: a\n')
+        self.probe(*[(self.NOW - 10 * i, 'Machine is not enrolled in the console, cannot synchronize') for i in range(5)],
+                   *[(self.NOW - 10 * i, 'something else failed') for i in range(5)])
+        self.assertTrue(lifecycle.community_health()['ok'])
+
+    def test_old_errors_outside_the_window_do_not_count(self):
+        self.creds.write_text('login: a\n')
+        e = 'capi metrics: failed: Post https://api.crowdsec.net/v3/metrics/: API error: Forbidden'
+        self.probe(*[(self.NOW - lifecycle.COMMUNITY_LOG_WINDOW - 100 - i, e) for i in range(5)])
+        self.assertTrue(lifecycle.community_health()['ok'])
+
+    def test_error_text_is_one_bounded_line(self):
+        self.creds.write_text('login: a\n')
+        self.probe(*[(self.NOW - i, 'capi pull top: ' + 'x' * 900 + ' api.crowdsec.net') for i in range(3)])
+        self.assertLessEqual(len(lifecycle.community_health()['error']), 300)
+        self.assertNotIn('\n', lifecycle.community_health()['error'])
+
+    def test_unreadable_journal_changes_nothing(self):
+        self.creds.write_text('login: a\n')
+        self.probe()
+        with mock.patch.object(lifecycle, 'run', return_value=mock.Mock(returncode=1, stdout='', stderr='boom')):
+            lifecycle.probe_community(cfg(community_blocklist=True))
+        self.assertTrue(lifecycle.community_health()['ok'])
+
+    def test_disabled_or_unregistered_has_no_health(self):
+        self.creds.write_text('login: a\n')
+        self.probe()
+        r, t = self.journal()
+        with r, t:
+            lifecycle.probe_community(cfg())
+        self.assertEqual(lifecycle.community_health(), {})
+        self.creds.unlink()
+        with r, t:
+            lifecycle.probe_community(cfg(community_blocklist=True))
+        self.assertEqual(lifecycle.community_health(), {})
+
+    def test_status_reports_an_unreachable_central_api_as_error(self):
+        self.creds.write_text('login: a\n')
+        e = 'capi pull top: Get https://api.crowdsec.net/v3/decisions/stream: API error: Forbidden'
+        self.probe(*[(self.NOW - 100 * i, e) for i in range(4)])
+        info = actions.community_status(cfg(community_blocklist=True), entries=17000)
+        self.assertEqual(info['entries'], 17000)
+        self.assertFalse(info['reachable'])
+        self.assertEqual(info['errors'], 4)
+        self.assertIn('Forbidden', info['error'])
+        self.assertIn('1970-01-', info['error'], 'the message names the time of the last error (UTC)')
+
+    def test_status_healthy_and_never_checked(self):
+        self.creds.write_text('login: a\n')
+        info = actions.community_status(cfg(community_blocklist=True), entries=5)
+        self.assertEqual((info['error'], info['reachable']), ('', None))
+        self.probe()
+        info = actions.community_status(cfg(community_blocklist=True), entries=5)
+        self.assertEqual((info['error'], info['reachable']), ('', True))
+
+    def test_registration_error_still_wins(self):
+        (self.state / 'community.json').write_text(json.dumps({'error': 'registration failed', 'failed_at': 1}))
+        info = actions.community_status(cfg(community_blocklist=True), entries=0)
+        self.assertEqual(info['error'], 'registration failed')
+
+    def test_refresh_job_checks_after_ensuring_the_registration(self):
+        from cscompanion import refresh
+        order = []
+        with mock.patch.object(refresh, 'load_config', return_value=cfg(community_blocklist=True)), \
+                mock.patch.object(refresh.lifecycle, 'module_id', return_value='guardian1'), \
+                mock.patch.object(refresh.render, 'render_all', return_value={'restart': False, 'reload': False, 'bouncer': False, 'found': {}}), \
+                mock.patch.object(refresh.lifecycle, 'ensure_community', side_effect=lambda c: order.append('ensure') or False), \
+                mock.patch.object(refresh.lifecycle, 'probe_community', side_effect=lambda c: order.append('probe')), \
+                mock.patch.object(refresh.lifecycle, 'apply_samba_audit'):
+            refresh.main()
+        self.assertEqual(order, ['ensure', 'probe'])
+
+
+class UsageMetrics(unittest.TestCase):
+    """CrowdSec queued usage metrics for the Central API and logged a warning every 30 minutes while it was
+    unreachable. Guardian shares signals only through its own opt-in switch, so the metrics export stays off."""
+    def test_export_is_disabled_for_hub_and_member(self):
+        for role in ('hub', 'member'):
+            with mock.patch.dict(os.environ, {'TCP_PORTS': '20001,20002', 'MODULE_ID': 'guardian1'}):
+                server = json.loads(render.config_local(cfg(role=role, hub_url='https://h.example.org/')))['api']['server']
+            self.assertIs(server['disable_usage_metrics_export'], True)
+
+
 class NoReplication(unittest.TestCase):
     def test_hub_sync_reads_local_decisions_only(self):
         text = (Path(__file__).resolve().parents[1] / 'imageroot/pypkg/cscompanion/sync.py').read_text()

@@ -139,13 +139,13 @@ def add_event_source(request):
         lifecycle.apply(load_config())
         json.dump({'name':request['name'],'module':request['module'],'token':token,'endpoint':source_endpoint()},sys.stdout)
         sys.stdout.flush()
-        # No second fallible lifecycle call after credential delivery. The next
-        # normal refresh suppresses fallback; until then both paths stay enabled.
+        # No second fallible lifecycle call after credential delivery. Activation
+        # authorizes ingestion only; the login fallback remains enabled.
         store.activate_source(request['name'], token)
     except BaseException as error:
         store.remove_source(request['name'])
         try:
-            # Re-render/reload restores the fallback suppressed by registration.
+            # Recover service configuration after the failed provisioning attempt.
             lifecycle.apply(load_config())
         except Exception as rollback_error:
             error.add_note('source removed; fallback recovery apply failed: ' + type(rollback_error).__name__)
@@ -228,6 +228,19 @@ def unban(request):
             pass    # best effort: only narrows replay after an engine restart
 
 
+def community_status(cfg, entries):
+    """Community list state: enabled/sharing, entry count, and whether the Central API was reachable at the last probe."""
+    info = lifecycle.community_state()
+    health = lifecycle.community_health() if cfg["community_blocklist"] else {}
+    error = info.get("error", "")
+    if not error and health.get("ok") is False:
+        error = "Central API errors in the last %d h (%d, last at %s): %s" % (
+            lifecycle.COMMUNITY_LOG_WINDOW // 3600, health.get("errors", 0),
+            time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(health["last_error_at"])), health.get("error") or "no details")
+    return {"enabled": bool(cfg["community_blocklist"]), "sharing": bool(cfg["community_sharing"]), "error": error,
+            "reachable": health.get("ok"), "errors": health.get("errors"), "entries": entries}
+
+
 def get_status(_request):
     cfg = load_config()
     status = {"role": cfg["role"], "hub_url": cfg["hub_url"], "services": {}, "lapi": "", "sources": {}}
@@ -258,10 +271,7 @@ def get_status(_request):
     if status["lapi"] == "ok":
         alerts = lifecycle.cscli_json("decisions", "list", "--limit", "0")
         status["active_bans"] = sum(len(a.get("decisions") or []) for a in alerts)
-        info = lifecycle.community_state()
-        status["community"] = {"enabled": bool(cfg["community_blocklist"]), "sharing": bool(cfg["community_sharing"]),
-                               "error": info.get("error", ""),
-                               "entries": lifecycle.community_entries() if cfg["community_blocklist"] else 0}
+        status["community"] = community_status(cfg, lifecycle.community_entries() if cfg["community_blocklist"] else 0)
         if cfg['role']=='hub':
             status['members']=sum(not p['revoked'] and p['name']!=read_secret('sync_peer') for p in Store(state_dir()).list_peers())
     json.dump(status, sys.stdout)
