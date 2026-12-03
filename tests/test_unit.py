@@ -116,6 +116,12 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("vaultwarden1-admin", expr, "only the application's own route, never an admin route name")
         self.assertEqual(json.loads(render.routers_parser({}))["statics"][0]["expression"], "''")
 
+    def test_router_map_does_not_end_the_enrich_stage(self):
+        # onsuccess=next_stage would skip crowdsecurity/whitelists (sorted after ns8-router-apps in s02-enrich)
+        # and private-network clients of Traefik-routed apps would get banned.
+        parsed = json.loads(render.routers_parser({"gitea": [{"module": "gitea1"}]}))
+        self.assertNotEqual(parsed.get("onsuccess"), "next_stage")
+
     def test_member_env_and_bouncer(self):
         with tempfile.TemporaryDirectory() as state:
             with mock.patch.dict(os.environ, {"AGENT_STATE_DIR": state}):
