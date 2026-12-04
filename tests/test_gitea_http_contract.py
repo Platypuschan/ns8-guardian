@@ -32,6 +32,9 @@ class GiteaHttpContract(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.name = "guardian-gitea-contract-" + uuid.uuid4().hex[:8]
+        # Class cleanups also run when startup or account creation fails.
+        cls.addClassCleanup(subprocess.run, ["podman", "rm", "-f", "-v", cls.name],
+                            capture_output=True)
         env = {"GITEA__security__INSTALL_LOCK": "true", "GITEA__database__DB_TYPE": "sqlite3",
                "GITEA__server__DISABLE_SSH": "true", "GITEA__server__ROOT_URL": "http://127.0.0.1:%d/" % PORT}
         args = ["podman", "run", "-d", "--name", cls.name, "-p", "127.0.0.1:%d:3000" % PORT]
@@ -47,10 +50,6 @@ class GiteaHttpContract(unittest.TestCase):
         subprocess.run(["podman", "exec", "-u", "git", cls.name, "gitea", "admin", "user", "create", "--admin",
                         "--username", "adm", "--password", PASSWORD, "--email", "a@example.test",
                         "--must-change-password=false"], check=True, capture_output=True)
-
-    @classmethod
-    def tearDownClass(cls):
-        subprocess.run(["podman", "rm", "-f", cls.name], capture_output=True)
 
     def session(self):
         jar = http.cookiejar.CookieJar()
@@ -88,7 +87,8 @@ class GiteaHttpContract(unittest.TestCase):
         op2 = self.session()
         self.assertEqual(self.login(op2, PASSWORD), 303)          # now redirects to the second step
         self.assertEqual(self.call(op2, "/user/two_factor")[0], 200)
-        self.assertEqual(self.call(op2, "/user/two_factor", {"passcode": "000000"})[0], 200)
+        self.assertEqual(self.call(op2, "/user/two_factor", {"passcode": "invalid-totp"})[0], 200)
+        self.assertEqual(self.call(op2, "/user/two_factor/scratch", {"scratch_code": "invalid-scratch"})[0], 200)
         self.assertEqual(self.call(op2, "/user/two_factor", {"passcode": totp(secret)})[0], 303)
 
 
