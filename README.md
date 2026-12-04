@@ -155,6 +155,26 @@ Samba logins** enabled, the companion raises `auth_json_audit` to 2 in the
 running Samba process with `smbcontrol`, without restarting Samba or changing
 its saved configuration. Removing the companion restores the previous level.
 
+## IP diagnosis and optional feeds
+
+**IP diagnosis** explains active matching CrowdSec decisions and containing ranges,
+source-owned feed claims, exceptions and separately observed enforcement. Origin
+counters are not per-IP hits; an unavailable probe is shown as unknown.
+
+**IP feeds** are independent opt-ins, disabled and preview-only by default. Up to
+8 unauthenticated HTTPS sources share a bounded 100,000-entry / 4,096-CIDR budget.
+Their source-owned WAL store and separate `guardian_feeds` table do not populate
+CrowdSec, community sharing or private synchronization. Exact-IP hash sets and
+CIDR interval sets switch generations atomically; absolute kernel expiry bounds
+stale blocks even if the worker stops. Global allowlist and per-source temporary
+suppression have distinct semantics from CrowdSec unban.
+
+See [IP feeds and diagnosis](docs/ip-feeds.md) for transport restrictions, resource
+and proxy boundaries, backup/restore, **required steps before downgrading to a
+pre-feed release**, native actions and actual verification boundaries. These new
+paths require their own NS8 acceptance; a prototype benchmark is not release
+approval.
+
 ## Install
 
 The module is rootful (it manages host nftables tables) and allows one instance

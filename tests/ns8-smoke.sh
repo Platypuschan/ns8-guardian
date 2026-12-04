@@ -153,6 +153,9 @@ done
 sleep 20
 if decisions | contains 192.0.2.9; then fail "allowlisted address was banned"; fi
 
+step "optional feeds: native actions, real trusted TLS, policy and hardened worker"
+bash /tmp/ns8-feeds-smoke.sh "$module" "$hub_host"
+
 step "community blocklist is an opt-in that can be removed again"
 community() { api-cli run "module/$module/get-companion-status" | json "'%s %s %s' % (d['community']['enabled'], d['community']['entries'], d['community']['error'] or '-')"; }
 [[ "$(community | cut -d' ' -f1)" == False ]] || fail "community blocklist is not off by default"

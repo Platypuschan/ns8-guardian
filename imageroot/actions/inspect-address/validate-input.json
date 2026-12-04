@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "inspect-address",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "address": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64
+    }
+  },
+  "required": [
+    "address"
+  ]
+}

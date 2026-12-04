@@ -48,6 +48,16 @@ jobs:
         run: HYBRID_ENGINE_IMAGE=localhost/ns8-hybrid-engine:working bash tests/test-rules.sh
       - name: Autonomous engines, offline restart, reconnect sync and nftables
         run: HYBRID_ENGINE_IMAGE=localhost/ns8-hybrid-engine:working bash tests/test-e2e.sh
+      - name: Optional feed firewall in a new network namespace
+        run: |
+          if ! command -v nft >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y nftables
+          fi
+          parent_netns="$(readlink /proc/self/ns/net)"
+          sudo unshare -n env FEED_RUNTIME_NFT=1 FEED_RUNTIME_PARENT_NETNS="$parent_netns" \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/imageroot/pypkg" \
+            python3 -m unittest discover -s tests -p test_feed_runtime_nft.py -v
       - name: Export the exact tested engine
         run: buildah push localhost/ns8-hybrid-engine:working oci-archive:guardian-engine.tar
       - uses: actions/upload-artifact@v7
@@ -69,7 +79,7 @@ jobs:
         working-directory: ui
         run: npm exec --yes --package=@yarnpkg/cli-dist@4.18.0 -- yarn install --immutable
       - name: UI behavior regressions
-        run: node --test qa/views.test.cjs
+        run: node --test qa/*.test.cjs
         working-directory: ui
       - run: npm exec --yes --package=@yarnpkg/cli-dist@4.18.0 -- yarn lint
         working-directory: ui

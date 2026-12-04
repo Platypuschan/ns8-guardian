@@ -221,31 +221,78 @@ class ProbeScript(unittest.TestCase):
             data = tmp / 'auth.jsonl'
             data.write_bytes(b'x' * 100)
 
+            processes = []
+            engine_pids = []
+
+            def cleanup():
+                for process in processes:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait()
+
+            # Register before launching anything; kill AND reap only our children.
+            self.addCleanup(cleanup)
+
+            def launch(argv):
+                process = subprocess.Popen(argv)
+                processes.append(process)
+                return process
+
             def start():
-                return subprocess.Popen(['bash', '-c', 'exec 3<"$1"; dd bs=1 count=40 <&3 >/dev/null 2>&1; exec "$2" 30', 'b', str(data), str(tmp / 'crowdsec')])
+                process = launch(['bash', '-c', 'exec 3<"$1"; dd bs=1 count=40 <&3 >/dev/null 2>&1; exec "$2" 30', 'b', str(data), str(tmp / 'crowdsec')])
+                engine_pids.append(process.pid)
+                return process
 
             def run(argv, **kw):
                 shell = argv[argv.index('sh'):]
+                # podman exec normally sees only container PIDs. Keep the production
+                # script unchanged, but hide foreign comm entries at this host seam.
+                # All allowed comm/stat/fd/fdinfo reads still use the real /proc.
+                allowed = '|'.join('/proc/%s/comm' % pid for pid in engine_pids)
+                projection = ('cat() { case "$1" in /proc/[0-9]*/comm) '
+                              'case "$1" in ' + allowed + ') command cat "$@";; '
+                              '*) return 1;; esac;; *) command cat "$@";; esac; };\n')
+                shell = list(shell)
+                shell[2] = projection + shell[2]
                 done = subprocess.run(shell, capture_output=True, text=True, timeout=10)
                 return SimpleNamespace(returncode=done.returncode, stdout=done.stdout, stderr=done.stderr)
+
+            def state_with_unrelated_process():
+                # Compare every lifecycle state with and without a real foreign
+                # crowdsec process, not merely a fabricated probe response.
+                baseline = store.event_consumer_state('c', str(data))
+                foreign = launch([str(tmp / 'crowdsec'), '30'])
+                try:
+                    self.assertIsNone(foreign.poll())
+                    self.assertEqual(Path('/proc/%s/comm' % foreign.pid).read_text().strip(), 'crowdsec')
+                    observed = store.event_consumer_state('c', str(data))
+                    self.assertEqual(observed, baseline)
+                    self.assertIsNone(foreign.poll())
+                    return observed
+                finally:
+                    foreign.kill(); foreign.wait()
+
             store = hybrid.Store(tmp / 'state')
             first = start()
-            self.addCleanup(first.kill)
             time.sleep(.5)
             with patch('cscompanion.lifecycle.run', side_effect=run):
-                a = store.event_consumer_state('c', str(data))
+                a = state_with_unrelated_process()
                 self.assertTrue(a['ready'])
                 self.assertEqual((a['pos'], a['size']), (40, 100))
+                self.assertEqual(a['gen'].split(':')[1], str(first.pid))
                 first.kill(); first.wait()
                 second = start()
-                self.addCleanup(second.kill)
                 time.sleep(.5)
-                b = store.event_consumer_state('c', str(data))
+                b = state_with_unrelated_process()
                 self.assertNotEqual(a['gen'], b['gen'])
+                self.assertTrue(b['ready'])
+                self.assertEqual((b['pos'], b['size']), (40, 100))
+                self.assertEqual(b['gen'].split(':')[1], str(second.pid))
                 second.kill(); second.wait()
-                c = store.event_consumer_state('c', str(data))
+                c = state_with_unrelated_process()
                 self.assertFalse(c['ready'])
                 self.assertEqual(c['gen'], '')
+                self.assertEqual((c['pos'], c['size']), (0, 100))
 
 
 class StatusCounters(unittest.TestCase):

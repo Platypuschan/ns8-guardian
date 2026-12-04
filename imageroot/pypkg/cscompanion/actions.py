@@ -105,7 +105,12 @@ def configure_module(request):
         elif not read_secret("sync_secret"):
             fail("token", "token_required")
         secret('bouncer_key',32)
-    save_config(cfg)
+    from .feed_jobs import operation_lock
+    with operation_lock(state_dir(), blocking=True):
+        # Do not let an unrelated Settings save restore an older allowlist.
+        if 'allowlist' not in request:
+            cfg['allowlist'] = load_config()['allowlist']
+        save_config(cfg)
     lifecycle.apply(cfg, restart=bool(token))
     if role == "hub":
         lifecycle.route(cfg)
@@ -286,6 +291,11 @@ def destroy_module(_request):
         except Exception as error:  # the module is being removed anyway
             print("Route removal failed: %s" % error, file=sys.stderr)
     lifecycle.remove_units()
+    if (state_dir() / 'feeds.db').exists() or (state_dir() / 'feed-runtime.json').exists():
+        from .feed_runtime import cleanup
+        from .feed_jobs import operation_lock
+        with operation_lock(state_dir(), blocking=True):
+            cleanup(state_dir())
 
 
 def ensure_gateway_port():
@@ -324,8 +334,13 @@ def update_module(_request):
 def restore_module(request):
     lifecycle.prepare_dirs()
     module=lifecycle.module_id()
-    lifecycle.systemctl('stop',module+'-sync.service',module+'-gateway.service',module+'-bouncer.service',module+'.service',check=False)
-    lifecycle.restore_database()
+    lifecycle.systemctl('stop',module+'-feeds.timer',module+'-feeds.service',module+'-sync.service',module+'-gateway.service',module+'-bouncer.service',module+'.service',check=False)
+    if (state_dir() / 'feeds.db').exists() or (state_dir() / 'backup/feeds.db').exists():
+        from .feed_jobs import operation_lock
+        with operation_lock(state_dir(), blocking=True):
+            lifecycle.restore_database()
+    else:
+        lifecycle.restore_database()
     cfg = load_config()
     if cfg["role"]:
         lifecycle.apply(cfg, restart=True)
@@ -337,7 +352,143 @@ def module_dump_state(_request):
     lifecycle.dump_database()
 
 
+# Feeds are an independent opt-in policy plane. They never enter LAPI/sync.
+def _feed_id(request):
+    value = request.get('id')
+    import re
+    if not isinstance(value, str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}', value):
+        fail('id', 'invalid_feed_id')
+    return value
+
+
+def _feed_role():
+    cfg = load_config()
+    if not cfg.get('role'):
+        fail('role', 'configure_guardian_first')
+    return cfg
+
+
+def inspect_address(request):
+    from . import diagnostics
+    value = request.get('address')
+    try:
+        if not isinstance(value, str) or '%' in value:
+            raise ValueError('single address required')
+        value = str(ipaddress.ip_address(value))
+    except ValueError:
+        fail('address', 'invalid_address')
+    json.dump(diagnostics.inspect_address(state_dir(), load_config(), value), sys.stdout)
+
+
+def list_feeds(_request):
+    from .feeds import FeedStore
+    from .feed_runtime import status
+    state = state_dir()
+    if not (state / 'feeds.db').exists():
+        json.dump({'feeds': [], 'runtime': {'state': 'not_configured'},
+                   'limits': {'sources': 8, 'entries': 100000, 'cidrs': 4096}}, sys.stdout)
+        return
+    json.dump({'feeds': FeedStore(state).list_feeds(), 'runtime': status(state),
+               'limits': {'sources': 8, 'entries': 100000, 'cidrs': 4096}}, sys.stdout)
+
+
+def configure_feed(request):
+    from .feeds import FeedStore
+    from .feed_jobs import operation_lock, apply_current, require_feed_active
+    cfg = _feed_role()
+    _feed_id(request)
+    with operation_lock(state_dir()):
+        require_feed_active(state_dir())
+        try:
+            result = FeedStore(state_dir()).configure(request)
+        except (ValueError, sqlite3.Error):
+            fail('id', 'invalid_feed_configuration')
+        apply_current(state_dir(), config_loader=load_config, lock_held=True)
+    json.dump(result, sys.stdout)
+
+
+def remove_feed(request):
+    from .feeds import FeedStore
+    from .feed_jobs import operation_lock, apply_current, require_feed_active
+    cfg = _feed_role()
+    feed_id = _feed_id(request)
+    with operation_lock(state_dir()):
+        require_feed_active(state_dir())
+        FeedStore(state_dir()).remove(feed_id)
+        result = apply_current(state_dir(), config_loader=load_config, lock_held=True)
+    json.dump({'removed': feed_id, 'runtime': result}, sys.stdout)
+
+
+def refresh_feed(request):
+    from .feed_jobs import run_once
+    cfg = _feed_role()
+    feed_id = _feed_id(request)
+    try:
+        result = run_once(state_dir(), cfg, force_id=feed_id)
+    except ValueError:
+        fail('id', 'feed_disabled_or_missing')
+    json.dump(result, sys.stdout)
+
+
+def suppress_feed(request):
+    from .feeds import FeedStore
+    from .feed_jobs import operation_lock, apply_current, require_feed_active
+    cfg = _feed_role()
+    feed_id = _feed_id(request)
+    with operation_lock(state_dir()):
+        require_feed_active(state_dir())
+        try:
+            FeedStore(state_dir()).suppress(feed_id, request.get('address'), request.get('duration'))
+        except (ValueError, sqlite3.Error):
+            fail('address', 'invalid_feed_suppression')
+        result = apply_current(state_dir(), config_loader=load_config, lock_held=True)
+    json.dump({'suppressed': feed_id, 'runtime': result}, sys.stdout)
+
+
+def prepare_feed_rollback(request):
+    from .feeds import FeedStore
+    from .feed_jobs import operation_lock, mark_rollback_prepared
+    from .feed_runtime import cleanup
+    if request.get('confirm') is not True or set(request) != {'confirm'}:
+        raise RuntimeError('Feed rollback preparation requires literal confirmation')
+    state = state_dir()
+    try:
+        with operation_lock(state, blocking=True):
+            mark_rollback_prepared(state)
+            if (state / 'feeds.db').exists():
+                store = FeedStore(state)
+                for row in store.list_feeds():
+                    store.configure({'id': row['id'], 'enabled': False, 'enforce': False})
+            units = [lifecycle.module_id() + '-feeds.' + suffix for suffix in ('timer', 'service')]
+            for unit in units:
+                result = lifecycle.systemctl('show', '--property=LoadState', '--value', unit, check=False)
+                load_state = result.stdout.strip()
+                if load_state == 'not-found':
+                    continue
+                if result.returncode or load_state != 'loaded':
+                    raise RuntimeError('Feed unit state unavailable')
+                result = lifecycle.systemctl('disable', '--now', unit)
+                if result.returncode:
+                    raise RuntimeError('Feed unit disable failed')
+            # cleanup verifies absence and addresses only inet guardian_feeds.
+            cleanup(state)
+            for unit in units:
+                (lifecycle.UNIT_DIR / unit).unlink(missing_ok=True)
+            if lifecycle.systemctl('daemon-reload').returncode:
+                raise RuntimeError('Feed unit reload failed')
+    except Exception:
+        raise RuntimeError('Feed rollback preparation failed') from None
+    json.dump({'prepared': True, 'firewall_absent': True, 'units_removed': True}, sys.stdout)
+
+
 ACTIONS = {
+    'prepare-feed-rollback': prepare_feed_rollback,
+    'inspect-address': inspect_address,
+    'list-feeds': list_feeds,
+    'configure-feed': configure_feed,
+    'remove-feed': remove_feed,
+    'refresh-feed': refresh_feed,
+    'suppress-feed': suppress_feed,
     'add-event-source':add_event_source,
     'list-event-sources':list_event_sources,
     'remove-event-source':remove_event_source,

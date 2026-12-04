@@ -17,7 +17,7 @@ ssh_node() {
         "root@${LEADER_NODE}" "$@"
 }
 mkdir -p tests/outputs
-for name in ns8-smoke.sh ns8-remove.sh; do
+for name in ns8-smoke.sh ns8-feeds-smoke.sh ns8-remove.sh; do
     ssh_node "cat > /tmp/${name}" <"tests/${name}"
 done
 status=0

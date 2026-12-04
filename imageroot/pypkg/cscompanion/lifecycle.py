@@ -88,6 +88,20 @@ def units():
             "Wants=network-online.target\n%s"
             "ExecStart=%s\nExecStop=/usr/bin/podman stop --ignore -t 20 %s-bouncer\n\n[Install]\nWantedBy=multi-user.target\n"
         ) % (module, module, common, bouncer, module),
+        module + '-feeds.service': (
+            '[Unit]\nDescription=Guardian optional feed refresh (%s)\nAfter=network-online.target\n'
+            '\n[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=90\nMemoryMax=512M\nCPUQuota=50%%\n'
+            'NoNewPrivileges=true\nProtectSystem=strict\nReadWritePaths=%s\nProtectHome=true\nPrivateTmp=true\n'
+            'RuntimeDirectory=guardian-feeds\nRuntimeDirectoryMode=0700\nRuntimeDirectoryPreserve=yes\n'
+            'PrivateDevices=true\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK\n'
+            'CapabilityBoundingSet=CAP_NET_ADMIN CAP_SETUID CAP_SETGID CAP_KILL\n'
+            'ExecStart=/usr/local/bin/runagent -m %s python3 -m cscompanion.feed_jobs\n'
+        ) % (module, state, module),
+        module + '-feeds.timer': (
+            '[Unit]\nDescription=Guardian optional feed expiry/refresh (%s)\n'
+            '\n[Timer]\nOnBootSec=20s\nOnUnitActiveSec=30s\nAccuracySec=5s\n'
+            '\n[Install]\nWantedBy=timers.target\n'
+        ) % module,
         module + "-refresh.service": (
             "[Unit]\nDescription=Guardian source discovery (%s)\n\n[Service]\nType=oneshot\nExecStart=%s\n"
         ) % (module, refresh),
@@ -98,9 +112,30 @@ def units():
     }
 
 
-def install_units():
+def install_units(*, feeds=True):
+    """Install core independently; direct callers also install optional feed units."""
+    changed = _install_units(feeds=False)
+    if feeds:
+        from .feed_jobs import operation_lock
+        with operation_lock(state_dir(), blocking=True):
+            changed = _install_feed_units_locked() or changed
+    return changed
+
+
+def _install_feed_units_locked():
+    """Caller holds operation_lock across optional installation and activation."""
+    from .feed_jobs import rollback_prepared
+    if rollback_prepared(state_dir()):
+        return False
+    return _install_units(feeds=True)
+
+
+def _install_units(*, feeds):
+    optional = {module_id() + '-feeds.service', module_id() + '-feeds.timer'}
     changed = False
     for name, text in units().items():
+        if (name in optional) != feeds:
+            continue
         path = UNIT_DIR / name
         try:
             same = path.read_text() == text
@@ -116,7 +151,7 @@ def install_units():
 
 def remove_units():
     module = module_id()
-    for name in (module + '-sync.service', module + '-gateway.service', module + "-refresh.timer", module + "-refresh.service", module + "-bouncer.service", module + ".service"):
+    for name in (module + '-feeds.timer', module + '-feeds.service', module + '-sync.service', module + '-gateway.service', module + "-refresh.timer", module + "-refresh.service", module + "-bouncer.service", module + ".service"):
         systemctl("disable", "--now", name, check=False)
         (UNIT_DIR / name).unlink(missing_ok=True)
     systemctl("daemon-reload", check=False)
@@ -164,7 +199,7 @@ def apply(cfg, restart=False):
     module = module_id()
     prepare_dirs()
     result = render.render_all(cfg, module, state_dir())
-    install_units()
+    install_units(feeds=False)
     systemctl("enable", module + ".service")
     if restart or result["restart"] or systemctl("is-active", "--quiet", module + ".service", check=False).returncode:
         systemctl("restart", module + ".service")
@@ -177,7 +212,6 @@ def apply(cfg, restart=False):
         wait_lapi()
         wait_agent()
         restart = True
-    sync_allowlist(cfg)
     systemctl("enable", module + "-bouncer.service")
     if restart or result["restart"] or result["bouncer"] or systemctl("is-active", "--quiet", module + "-bouncer.service", check=False).returncode:
         systemctl("restart", module + "-bouncer.service")
@@ -186,6 +220,21 @@ def apply(cfg, restart=False):
     if restart:
         systemctl('restart',module+'-gateway.service',module+'-sync.service')
     apply_samba_audit(cfg, result["found"])
+    # A feed failure must never prevent the independent core services starting.
+    from .feed_jobs import operation_lock, require_feed_success, rollback_prepared
+    with operation_lock(state_dir(), blocking=True):
+        current = load_config()
+        sync_allowlist(current)
+        if rollback_prepared(state_dir()):
+            result['feeds'] = {'state': 'rollback_prepared'}
+            return result
+        try:
+            _install_feed_units_locked()
+            result["feeds"] = apply_feed_policy(current, lock_held=True)
+            require_feed_success(result["feeds"])
+            systemctl("enable", "--now", module + "-feeds.timer")
+        except Exception:
+            raise RuntimeError('Feed policy application failed') from None
     return result
 
 
@@ -375,12 +424,22 @@ def restore_samba_audit():
     marker.unlink(missing_ok=True)
 
 
+# --- Optional feeds -------------------------------------------------------
+
+
+def apply_feed_policy(cfg, *, lock_held=False):
+    if not (state_dir() / 'feeds.db').exists():
+        return {'state': 'not_configured'}
+    from .feed_jobs import apply_current
+    return apply_current(state_dir(), config_loader=load_config, lock_held=lock_held)
+
+
 # --- Backup ----------------------------------------------------------------
 
 def dump_database():
     """Consistent SQLite backup API copies (including private WAL journals)."""
     copied=False
-    for source in (state_dir()/'crowdsec_data/crowdsec.db',state_dir()/'hybrid.db'):
+    for source in (state_dir()/'crowdsec_data/crowdsec.db',state_dir()/'hybrid.db',state_dir()/'feeds.db'):
         if not source.exists(): continue
         target=state_dir()/'backup'/source.name
         target.parent.mkdir(mode=0o700,exist_ok=True)
@@ -396,7 +455,7 @@ def dump_database():
 def restore_database():
     """Restore consistent snapshots. Caller must stop all writers first."""
     copied=False
-    for name,target in [('crowdsec.db',state_dir()/'crowdsec_data/crowdsec.db'),('hybrid.db',state_dir()/'hybrid.db')]:
+    for name,target in [('crowdsec.db',state_dir()/'crowdsec_data/crowdsec.db'),('hybrid.db',state_dir()/'hybrid.db'),('feeds.db',state_dir()/'feeds.db')]:
         backup=state_dir()/'backup'/name
         if not backup.exists(): continue
         target.parent.mkdir(mode=0o700,exist_ok=True)
@@ -411,7 +470,7 @@ def restore_database():
 
 def services_state():
     module = module_id()
-    names = (module + ".service", module + "-bouncer.service", module + "-refresh.timer", module+'-gateway.service', module+'-sync.service')
+    names = (module + ".service", module + "-bouncer.service", module + "-refresh.timer", module+'-gateway.service', module+'-sync.service', module+'-feeds.timer')
     return {n: systemctl("is-active", n, check=False).stdout.strip() or "unknown" for n in names}
 
 

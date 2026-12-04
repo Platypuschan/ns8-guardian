@@ -8,6 +8,10 @@
     <cv-row>
       <cv-column>
         <p class="mg-bottom-md">{{ $t("c.bansHelp") }}</p>
+        <p class="mg-bottom-md">
+          {{ $t("diagnosis.unbanHelp") }}
+          <router-link to="/diagnosis">{{ $t("diagnosis.title") }}</router-link>
+        </p>
       </cv-column>
     </cv-row>
     <cv-row v-if="error">
@@ -158,7 +162,7 @@ export default {
         const present = new Set(this.decisions.map((d) => d.ip));
         this.selected = this.selected.filter((ip) => present.has(ip));
       } catch (e) {
-        this.error = e.message;
+        this.error = this.$t("c.error");
       } finally {
         this.busy = false;
       }
@@ -170,7 +174,7 @@ export default {
         this.selected = [];
         await this.load();
       } catch (e) {
-        this.error = e.message;
+        this.error = this.$t("c.error");
       } finally {
         this.busy = false;
       }

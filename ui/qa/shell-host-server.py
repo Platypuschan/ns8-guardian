@@ -9,6 +9,8 @@ Answers  POST /api/module/<id>/tasks    with canned fixture output, delivered to
 import json
 import os
 import sys
+import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -17,7 +19,7 @@ QA = Path(__file__).resolve().parent
 UI = QA.parent
 CORE_CSS = Path(os.environ.get('CORE_CSS', '/tmp/core.css'))
 STATE = {
-    'role': os.environ.get('FIXTURE_ROLE', 'hub'), 'queue': [],
+    'role': os.environ.get('FIXTURE_ROLE', 'hub'), 'queue': [], 'calls': [], 'feeds': [], 'suppressed': [],
     'decisions': [{'id': 1, 'ip': '198.51.100.7', 'scope': 'Ip', 'scenario': 'crowdsecurity/http-probing', 'origin': 'crowdsec', 'until': '2026-11-25T01:00:00Z', 'duration': '3h59m', 'machine': 'guardian1', 'country': 'DE'},
                   {'id': 2, 'ip': '2001:db8::25', 'scope': 'Ip', 'scenario': 'ns8/ns8-admin-bf', 'origin': 'crowdsec', 'until': '2026-11-25T02:30:00Z', 'duration': '1h12m', 'machine': 'guardian1', 'country': ''}],
     'members': [{'name': 'node3-member', 'local': False, 'ip_address': '10.0.0.3', 'last_push': 1764020000, 'last_heartbeat': 1764020100}],
@@ -26,6 +28,30 @@ STATE = {
 
 
 def output(action, data):
+    STATE['calls'].append({'action': action, 'data': data})
+    if action == 'list-feeds':
+        return {'feeds': list(STATE['feeds']), 'runtime': {'state': 'unknown', 'checked_at': time.time(), 'error': ''}}
+    if action == 'configure-feed':
+        STATE['feeds'] = [f for f in STATE['feeds'] if f['id'] != data['id']]
+        STATE['feeds'].append(dict(data, revision=1, count=0, last_success=None, expires_at=None, stale=True, error=''))
+        return {}
+    if action == 'remove-feed':
+        STATE['feeds'] = [f for f in STATE['feeds'] if f['id'] != data['id']]
+        STATE['suppressed'] = [feed_id for feed_id in STATE['suppressed'] if feed_id != data['id']]
+        return {}
+    if action == 'refresh-feed':
+        for f in STATE['feeds']:
+            if f['id'] == data['id']:
+                f.update(count=100000, last_success=time.time(), expires_at=time.time()+f['max_age'], stale=False)
+        return {}
+    if action == 'suppress-feed':
+        STATE['suppressed'].append(data['id'])
+        return {}
+    if action == 'inspect-address':
+        return {'address': data['address'], 'allowlisted': False, 'claims': [
+            {'id': 'claim-'+f['id'], 'origin': 'feed', 'source': f['id'], 'kind': 'feed', 'scenario': 'feed match', 'scope': 'Range', 'value': '8.8.8.0/24', 'expires_at': f['expires_at'], 'effective': f['enforce'] and f['id'] not in STATE['suppressed'], 'suppressed': f['id'] in STATE['suppressed']} for f in STATE['feeds']
+        ] + [{'id':'local-1', 'origin':'crowdsec', 'source':'local', 'kind':'local', 'scenario':'fixture/local', 'scope':'Ip', 'value':data['address'], 'expires_at': time.time()+3600, 'effective':True, 'suppressed':False}], 'enforcement':{'state':'present','error':'','checked_at':time.time()}, 'feed_enforcement':{'state':'applied','error':'','checked_at':time.time()}, 'counters':[], 'warnings':['fixture: not real enforcement']}
+
     if action == 'get-configuration':
         return {'role': STATE['role'], 'hub_host': 'node2.example.org', 'lets_encrypt': True, 'hub_url': 'https://node2.example.org/', 'member_name': 'node3-member',
                 'ban_duration': '30m', 'allowlist': ['127.0.0.0/8', '10.0.0.0/8', '192.168.178.0/24'], 'samba_audit': False, 'insecure_skip_verify': False,
@@ -74,6 +100,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == '/api/fixture-state':
+            return self.send(200, json.dumps(STATE))
         if path == '/api/queue':
             items, STATE['queue'] = STATE['queue'], []
             return self.send(200, json.dumps(items))
@@ -83,6 +111,13 @@ class Handler(BaseHTTPRequestHandler):
             file = UI / 'dist' / path[len('/cluster-admin/apps/guardian1/'):]
         if file is None and path.startswith('/i18n/'):
             file = UI / 'public' / path[1:]
+        if os.environ.get('UI_DEV_ORIGIN') and (path.startswith('/cluster-admin/apps/guardian1/') or file is None):
+            target = path.removeprefix('/cluster-admin/apps/guardian1') if path.startswith('/cluster-admin/apps/guardian1/') else self.path
+            try:
+                with urllib.request.urlopen(os.environ['UI_DEV_ORIGIN'] + target) as response:
+                    return self.send(200, response.read(), response.headers.get('Content-Type', 'text/plain'))
+            except Exception as error:
+                return self.send(502, str(error), 'text/plain')
         if file is None or not file.is_file():
             return self.send(404, 'not found', 'text/plain')
         types = {'.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml'}
