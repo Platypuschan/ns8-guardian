@@ -9,10 +9,14 @@ import Settings from "../views/Settings.vue";
 import Members from "../views/Members.vue";
 import Bans from "../views/Bans.vue";
 import EventSources from "../views/EventSources.vue";
+import Feeds from "../views/Feeds.vue";
+import Diagnosis from "../views/Diagnosis.vue";
 
 Vue.use(VueRouter);
 
 const routes = [
+  { path: "/feeds", name: "Feeds", component: Feeds },
+  { path: "/diagnosis", name: "Diagnosis", component: Diagnosis },
   {
     path: "/status",
     name: "Status",

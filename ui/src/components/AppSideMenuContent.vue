@@ -15,6 +15,20 @@
 
     <cv-side-nav-items>
       <cv-side-nav-link
+        @click="openPage('diagnosis')"
+        :class="{ 'current-page': isLinkActive('diagnosis') }"
+      >
+        <template v-slot:nav-icon><Activity20 /></template>
+        <span>{{ $t("diagnosis.title") }}</span>
+      </cv-side-nav-link>
+      <cv-side-nav-link
+        @click="openPage('feeds')"
+        :class="{ 'current-page': isLinkActive('feeds') }"
+      >
+        <template v-slot:nav-icon><Locked20 /></template>
+        <span>{{ $t("feeds.title") }}</span>
+      </cv-side-nav-link>
+      <cv-side-nav-link
         @click="openPage('status')"
         :class="{ 'current-page': isLinkActive('status') }"
       >
