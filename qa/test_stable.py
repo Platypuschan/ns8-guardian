@@ -76,6 +76,17 @@ class LabGate(unittest.TestCase):
         s, out = self.check([lab_result(), lab_result('rocky9', 'debian13', disk=False)])
         self.assertEqual(sorted(out['combinations']), ['debian13/rocky9', 'rocky9/debian13'])
 
+    def test_unrun_optional_cases_do_not_block_but_failed_ones_do(self):
+        s = load()
+        ok = lab_result()
+        ok['cases'].append({'id': 'module_update_rollback', 'status': 'not_run', 'required': False, 'evidence': {}})
+        ok['counts']['not_run'] = 1
+        s.check_lab_evidence([{'run': 201, 'result': ok}, {'run': 202, 'result': lab_result('rocky9', 'debian13')}], DIGEST, SHA, VERSION)
+        bad = lab_result()
+        bad['cases'].append({'id': 'module_update_rollback', 'status': 'fail', 'required': False, 'evidence': {}})
+        with self.assertRaises(s.prerelease.Rejected):
+            s.check_lab_evidence([{'run': 201, 'result': bad}, {'run': 202, 'result': lab_result('rocky9', 'debian13')}], DIGEST, SHA, VERSION)
+
     def test_every_missing_property_is_rejected(self):
         s = load()
         mutants = {

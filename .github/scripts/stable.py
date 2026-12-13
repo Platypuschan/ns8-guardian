@@ -48,7 +48,8 @@ def check_lab_evidence(runs, digest, sha, version):
         require(result.get('schema') == 'guardian-two-node-lab/1' and result.get('overall') == 'pass' and result.get('real_ns8') is True,
                 'Lab result is not a passed real-NS8 run')
         counts = result.get('counts', {})
-        require(counts.get('fail') == 0 and counts.get('not_run') == 0, 'Lab result has failed or unexecuted cases')
+        require(counts.get('fail') == 0 and all(c.get('status') == 'pass' for c in result.get('cases', []) if c.get('required')),
+                'Lab result has failed or unexecuted required cases')   # optional cases that were not requested stay not_run
         source = result.get('source', {})
         require(source.get('module_digest') == digest and source.get('module_source_sha') == sha
                 and source.get('module_version') == version, 'Lab ran a different module than the promoted digest')
