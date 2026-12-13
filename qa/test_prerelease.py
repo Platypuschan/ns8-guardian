@@ -190,6 +190,15 @@ class Boundaries:
         return stack
 
 
+class NotesTruth(unittest.TestCase):
+    def test_current_rc_notes_do_not_claim_lab_evidence_for_the_digest(self):
+        p = load()
+        notes = p.release_notes('123', SHA, 'sha256:' + 'b' * 64, '0.2.0-rc.26')
+        self.assertNotIn('for the exact digest above', notes)
+        self.assertIn('docs/two-node-lab.md', notes)
+        self.assertIn('not implied', notes)
+
+
 class Provenance(unittest.TestCase):
     def test_immutable_source_module_and_runtime_provenance(self):
         p = load()

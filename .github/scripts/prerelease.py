@@ -136,8 +136,8 @@ CURRENT_LIMITS = '''Consumer ACK: events are acknowledged per engine-generation 
 engine process plus a settle time); after an engine restart unacknowledged and recently
 acknowledged events are replayed, except for addresses unbanned since. This is
 at-least-once for events younger than the replay window (120 s), not exactly-once;
-a restored database never replays. Evidence: the hosted two-node NS8 lab (reboots,
-backup/restore, engine restart replay, private-CA enrollment) for the exact digest above.
+a restored database never replays. Two-node lab evidence (docs/two-node-lab.md) is
+recorded per digest in the lab run results and is not implied by this release.
 Detection: stock CrowdSec Hub rules (SSH, HTTP scanning, ~30 CVE exploit paths) are bundled in the
 engine image at build time and fed by a trusted-client-IP Traefik access-log parser; a rule update
 requires a new image digest. Remaining limits: application adapters are accepted per application;
