@@ -78,8 +78,8 @@ def inspect(ref, optional=False):
     return json.loads(result.stdout)
 
 
-def preflight(run_id, sha, digest, version):
-    validate_inputs(run_id, sha, digest, version)
+def preflight(run_id, sha, digest, version, validator=None):
+    (validator or validate_inputs)(run_id, sha, digest, version)
     require(os.environ.get('GITHUB_REPOSITORY') == REPO
             and os.environ.get('GITHUB_REF') == 'refs/heads/main'
             and os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch',
