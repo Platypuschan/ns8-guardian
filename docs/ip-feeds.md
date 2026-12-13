@@ -158,6 +158,10 @@ row, server and addresses are cleaned up. UI shell/browser fixtures emulate NS8
 task responses and are not a substitute for these backend/network tests.
 
 A test program being present is not evidence that a specific run passed. Release
-notes must name the tested commit/digest and actual guest results. Full two-node
-acceptance, upgrade/rollback, backup/restore and target-node resource tests remain
-release gates; do not infer them from a warm local index benchmark.
+notes must name the tested commit/digest and actual guest results. The two-node lab
+(`feed_lifecycle=true`, see `docs/two-node-lab.md`) provides the active-feed cases:
+policy/allowlist/suppression, kernel rebuild, native backup/restore, absolute expiry,
+100k claims under event load and `prepare-feed-rollback` downgrade with roll-forward.
+They count only as a completed run's `result.json` for the exact digest. Their resource
+budget (`tests/lab/twolab/feedcases.py`) is measured on a 2 vCPU / 3 GiB guest and is not
+a sizing guarantee for other nodes; do not infer capacity from a warm local index benchmark.
