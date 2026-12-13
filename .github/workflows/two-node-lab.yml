@@ -36,6 +36,12 @@ on:
         required: false
         type: string
         default: ''
+      feed_lifecycle:
+        description: Also run the active IP-feed lifecycle cases on the hub (policy, kernel rebuild, native restore, absolute expiry, 100k resources; with previous_digest also prepare-feed-rollback downgrade and roll-forward)
+        required: true
+        type: choice
+        default: 'false'
+        options: ['false', 'true']
       disk_rollback:
         description: Also run the optional single-VM disk snapshot rollback case (distinct from the native NS8 restore)
         required: true
@@ -110,6 +116,7 @@ jobs:
           MEMBER_DISTRO: ${{ inputs.member_distro }}
           DISK_ROLLBACK: ${{ inputs.disk_rollback }}
           PREVIOUS_DIGEST: ${{ inputs.previous_digest }}
+          FEED_LIFECYCLE: ${{ inputs.feed_lifecycle }}
       - name: Release any resources left by a killed launcher
         if: always()
         working-directory: tests/lab

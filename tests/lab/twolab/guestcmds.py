@@ -237,3 +237,163 @@ def http_scan_cmd(names, source_ip, paths=HTTP_SCAN_PATHS):
     source = _synthetic_source(source_ip)
     return 'ip netns exec %s timeout 120 python3 -c %s %s %s %d' % (
         attacker_ns(names), shlex.quote(HTTP_SCAN_PY), source, GUEST_ATTACK_IP, int(paths))
+
+
+# -- optional feed-lifecycle fixture (disposable guests only) -----------------------------------------------------
+# A controlled public-address route that lives entirely inside the guest: the HTTPS server and the probe sources sit in
+# the run-owned attacker namespace, the CA anchor and hosts row exist only inside the guest and are removed again.
+FEED_RANGE = ipaddress.ip_network('11.23.45.0/24')
+FEED_SERVER_IP = '11.23.45.2'
+FEED_HOST = 'guardian-feed-fixture.example.net'
+FEED_DIR = '/run/guardian-feed-lab'
+FEED_MARKER = 'guardian-feed-fixture-lab'
+FEED_NAME_RE = re.compile(r'[a-z]{1,16}')
+FEED_MODES = ('ok', 'error')
+FEED_MAX_GENERATED = 99999
+
+FEED_SERVER_PY = r'''
+import http.server, ssl, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        name = self.path.strip('/')
+        body = root / (name + '.body')
+        if not name.isalpha() or not body.exists() or (root / (name + '.mode')).exists() and (root / (name + '.mode')).read_text().strip() == 'error':
+            self.send_response(503); self.send_header('Content-Length', '0'); self.end_headers(); return
+        data = body.read_bytes()
+        self.send_response(200); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+    def log_message(self, *args): pass
+server = http.server.ThreadingHTTPServer(('11.23.45.2', 443), Handler)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); context.load_cert_chain(root / 'server.crt', root / 'server.key')
+server.socket = context.wrap_socket(server.socket, server_side=True)
+(root / 'ready').touch(); server.serve_forever()
+'''
+
+
+def _feed_address(address):
+    ip = ipaddress.ip_address(address)
+    if ip.version != 4 or ip not in FEED_RANGE:
+        raise ValueError('%s is outside the owned feed fixture range %s' % (address, FEED_RANGE))
+    return str(ip)
+
+
+def feed_fixture_up_script(names, addresses):
+    ns = attacker_ns(names)
+    host, peer = attacker_links(names)
+    adds = '\n'.join('ip -n %s addr add %s/32 dev %s 2>/dev/null || true' % (ns, _feed_address(a), peer)
+                     for a in [FEED_SERVER_IP] + [a for a in addresses if a != FEED_SERVER_IP])
+    return '''set -Eeuo pipefail
+d=%(d)s
+rm -rf "$d"; install -d -m 700 "$d"
+%(adds)s
+ip route replace %(range)s dev %(host)s
+printf '%(srv)s %(fqdn)s # %(marker)s\\n' >>/etc/hosts
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Guardian disposable feed fixture CA' \\
+  -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$d/ca.key" -out "$d/ca.crt" >/dev/null 2>&1
+openssl req -new -newkey rsa:2048 -nodes -subj '/CN=%(fqdn)s' -keyout "$d/server.key" -out "$d/server.csr" >/dev/null 2>&1
+printf '%%s\\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature,keyEncipherment' 'extendedKeyUsage=serverAuth' \\
+  'subjectKeyIdentifier=hash' 'authorityKeyIdentifier=keyid,issuer' 'subjectAltName=DNS:%(fqdn)s' >"$d/extensions"
+openssl x509 -req -in "$d/server.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -days 1 -extfile "$d/extensions" -out "$d/server.crt" >/dev/null 2>&1
+if command -v update-ca-certificates >/dev/null; then anchor=/usr/local/share/ca-certificates/%(marker)s.crt; else anchor=/etc/pki/ca-trust/source/anchors/%(marker)s.crt; fi
+cp "$d/ca.crt" "$anchor"
+if command -v update-ca-certificates >/dev/null; then update-ca-certificates >/dev/null 2>&1; else update-ca-trust extract >/dev/null 2>&1; fi
+cat >"$d/server.py" <<'PY'
+%(server)s
+PY
+: >"$d/feed.body"; : >"$d/expiry.body"
+setsid nohup ip netns exec %(ns)s python3 "$d/server.py" "$d" >"$d/server.log" 2>&1 </dev/null &
+echo $! >"$d/pid"
+for _ in $(seq 1 60); do [[ -e "$d/ready" ]] && exit 0; sleep .5; done
+cat "$d/server.log" >&2; exit 1
+''' % {'d': FEED_DIR, 'adds': adds, 'range': FEED_RANGE, 'host': host, 'srv': FEED_SERVER_IP, 'fqdn': FEED_HOST,
+       'marker': FEED_MARKER, 'server': FEED_SERVER_PY.strip('\n'), 'ns': ns}
+
+
+def feed_fixture_down_script(names):
+    host = attacker_links(names)[0]
+    return '''set +e
+d=%(d)s
+[[ -s "$d/pid" ]] && kill "$(cat "$d/pid")" 2>/dev/null
+python3 -I - <<'PY'
+from pathlib import Path
+p = Path('/etc/hosts'); p.write_text(''.join(l for l in p.read_text().splitlines(True) if '# %(marker)s' not in l))
+PY
+rm -f /usr/local/share/ca-certificates/%(marker)s.crt /etc/pki/ca-trust/source/anchors/%(marker)s.crt
+if command -v update-ca-certificates >/dev/null; then update-ca-certificates --fresh >/dev/null 2>&1; else update-ca-trust extract >/dev/null 2>&1; fi
+ip route del %(range)s dev %(host)s 2>/dev/null
+rm -rf "$d"
+exit 0
+''' % {'d': FEED_DIR, 'marker': FEED_MARKER, 'range': FEED_RANGE, 'host': host}
+
+
+def feed_body_cmd(name, addresses, generated=0):
+    """Write the fixture body: the given owned addresses, one IPv6 line, plus `generated` public /32s from 12.0.0.0/8."""
+    if not FEED_NAME_RE.fullmatch(name or ''):
+        raise ValueError('invalid fixture name')
+    if type(generated) is not int or not 0 <= generated <= FEED_MAX_GENERATED:
+        raise ValueError('generated entry count outside 0..%d (feed budget is 100000 including the fixed lines)' % FEED_MAX_GENERATED)
+    lines = [_feed_address(a) for a in addresses] + ['2001:4860:abcd::2']
+    program = ('import sys\nn=int(sys.argv[2])\nout=open(sys.argv[1],"w")\n'
+               'out.write(sys.argv[3].replace(",","\\n")+"\\n")\n'
+               'for i in range(1,n+1): out.write("12.%d.%d.%d\\n" % ((i>>16)&255,(i>>8)&255,i&255))\nout.close()\n')
+    return 'python3 -I -c %s %s/%s.body %d %s && rm -f %s/%s.mode' % (
+        shlex.quote(program), FEED_DIR, name, generated, shlex.quote(','.join(lines)), FEED_DIR, name)
+
+
+def feed_mode_cmd(name, mode):
+    if not FEED_NAME_RE.fullmatch(name or '') or mode not in FEED_MODES:
+        raise ValueError('invalid fixture mode')
+    return ('rm -f %s/%s.mode' % (FEED_DIR, name)) if mode == 'ok' else ('echo error >%s/%s.mode' % (FEED_DIR, name))
+
+
+FEED_SAMPLER_PY = r'''
+import json, os, sys, time
+root, state = sys.argv[1], sys.argv[2]
+def meminfo():
+    for line in open('/proc/meminfo'):
+        if line.startswith('MemAvailable:'): return int(line.split()[1])
+def worker_rss():
+    best = 0
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit(): continue
+        try:
+            cmd = open('/proc/%s/cmdline' % pid, 'rb').read().replace(b'\0', b' ')
+            if b'cscompanion' in cmd and b'feed' in cmd:
+                for line in open('/proc/%s/status' % pid):
+                    if line.startswith('VmHWM:'): best = max(best, int(line.split()[1]))
+        except OSError: pass
+    return best
+low, rss, load, n = None, 0, 0.0, 0
+while not os.path.exists(root + '/sampler.stop'):
+    m = meminfo(); low = m if low is None else min(low, m)
+    rss = max(rss, worker_rss()); load = max(load, os.getloadavg()[0]); n += 1
+    time.sleep(1)
+size = 0
+for suffix in ('', '-wal', '-shm'):
+    try: size += os.stat(state + '/feeds.db' + suffix).st_size
+    except OSError: pass
+open(root + '/sampler.json', 'w').write(json.dumps({'min_mem_available_kib': low or 0, 'max_worker_rss_kib': rss, 'samples': n,
+                                                    'feeds_db_bytes': size, 'load1_max': load}))
+'''
+
+
+def feed_sampler_start_cmd(module):
+    valid_module(module)
+    return ('rm -f %s/sampler.stop %s/sampler.json; setsid nohup python3 -I -c %s %s /var/lib/nethserver/%s/state >/dev/null 2>&1 </dev/null & echo started'
+            % (FEED_DIR, FEED_DIR, shlex.quote(FEED_SAMPLER_PY), FEED_DIR, module))
+
+
+def feed_sampler_stop_cmd():
+    return ('touch %s/sampler.stop; for _ in $(seq 1 30); do [[ -s %s/sampler.json ]] && break; sleep 1; done; cat %s/sampler.json'
+            % (FEED_DIR, FEED_DIR, FEED_DIR))
+
+
+FEED_ELEMENTS_PY = (
+    'import json,subprocess\n'
+    'd=json.loads(subprocess.run(["nft","-j","list","table","inet","guardian_feeds"],capture_output=True,text=True,check=True).stdout)\n'
+    'print(sum(len(i["set"].get("elem",[])) for i in d["nftables"] if "set" in i))\n')
+
+
+def feed_elements_cmd():
+    return 'python3 -I -c %s' % shlex.quote(FEED_ELEMENTS_PY)
