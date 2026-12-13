@@ -282,8 +282,18 @@ class GuestOps:
     def now(self):
         return float(self.guest.run('date +%s.%N')[1].strip())
 
-    def feed_api(self, action, data):
-        return self.api(self.mod_agent(), action, data)
+    BUSY = 'Feed worker is busy'
+
+    def feed_api(self, action, data, attempts=8):
+        """The feed timer can hold the operation lock while a native action runs (seen in hosted CI): retry only that
+        explicit 'busy' refusal, bounded; every other failure surfaces at once."""
+        for attempt in range(attempts):
+            try:
+                return self.api(self.mod_agent(), action, data)
+            except RemoteError as error:
+                if self.BUSY not in str(error) or attempt == attempts - 1:
+                    raise
+                self.sleep(5)
 
     def feed_fixture_up(self, addresses):
         self.guest.run('bash -s', stdin=g.feed_fixture_up_script(self.names, addresses), timeout=300)

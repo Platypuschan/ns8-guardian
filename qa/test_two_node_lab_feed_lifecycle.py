@@ -312,5 +312,69 @@ class FixtureCommands(unittest.TestCase):
             g.feed_body_cmd('../x', [], 0)
 
 
+class GuestOpsFeedContract(unittest.TestCase):
+    def ops(self, runner):
+        import tempfile
+        from test_two_node_lab_ops import make
+        ops, _, _ = make(tempfile.mkdtemp(), runner)
+        ops.sleep = lambda seconds: None
+        return ops
+
+    def test_feed_api_retries_a_busy_worker_but_not_other_failures(self):
+        from test_two_node_lab_ops import FakeRunner
+        busy = 'RuntimeError: Feed worker is busy; retry after the current refresh'
+
+        class Flaky(FakeRunner):
+            def __init__(self): super().__init__(); self.n = 0
+            def __call__(self, argv, input=None, timeout=None):
+                self.calls.append((list(argv), input))
+                if 'refresh-feed' in argv[-1]:
+                    self.n += 1
+                    return (1, busy) if self.n < 3 else (0, '{"downloaded": true}')
+                return 1, 'boom: invalid_feed_url'
+        r = Flaky()
+        ops = self.ops(r)
+        self.assertEqual(ops.feed_api('refresh-feed', {'id': 'lab-feed'}), {'downloaded': True})
+        self.assertEqual(r.n, 3)
+        from twolab.ssh import RemoteError
+        with self.assertRaises(RemoteError):
+            ops.feed_api('configure-feed', {'id': 'x'})
+
+    def test_feed_api_gives_up_after_bounded_attempts(self):
+        from test_two_node_lab_ops import FakeRunner
+        from twolab.ssh import RemoteError
+        r = FakeRunner()
+        r.when('refresh-feed', 1, 'RuntimeError: Feed worker is busy; retry after the current refresh')
+        with self.assertRaises(RemoteError):
+            self.ops(r).feed_api('refresh-feed', {'id': 'lab-feed'})
+        self.assertLessEqual(len(r.remote_commands()), 12)
+
+    def test_backup_listing_reports_state_backup_paths(self):
+        import inspect
+        from twolab import guestops
+        self.assertIn("'paths'", inspect.getsource(guestops.GuestOps.backup_now))
+
+
+class SmokeActionRetry(unittest.TestCase):
+    def run_action(self, behaviour):
+        import re
+        import subprocess
+        import tempfile
+        text = (ROOT / 'tests/ns8-feeds-smoke.sh').read_text()
+        func = next(line for line in text.splitlines() if line.startswith('action()'))
+        with tempfile.TemporaryDirectory() as tmp:
+            script = ('module=guardian1\nsleep() { :; }\nn="%s/n"; echo 0 >"$n"\n%s\n'
+                      'api-cli() { echo $(( $(cat "$n") + 1 )) >"$n"; local c; c=$(cat "$n"); %s; }\n'
+                      'out="$(action list-feeds \'{}\')"; rc=$?; echo "rc=$rc n=$(cat "$n") out=$out"\n') % (tmp, func, behaviour.replace('$n', '$c'))
+            done = subprocess.run(['bash', '-c', script], capture_output=True, text=True, cwd=tmp)
+        return done.stdout.strip()
+
+    def test_busy_is_retried_and_other_errors_are_not(self):
+        self.assertEqual(self.run_action('if [ $n -lt 3 ]; then echo "RuntimeError: Feed worker is busy; retry" >&2; return 1; fi; echo \'{"ok":1}\''),
+                         'rc=0 n=3 out={"ok":1}')
+        self.assertEqual(self.run_action('echo "invalid_feed_url" >&2; return 1'), 'rc=1 n=1 out=')
+        self.assertEqual(self.run_action('echo "Feed worker is busy" >&2; return 1'), 'rc=1 n=8 out=')
+
+
 if __name__ == '__main__':
     unittest.main()
