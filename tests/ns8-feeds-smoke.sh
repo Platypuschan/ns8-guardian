@@ -35,7 +35,9 @@ PY
 }
 trap cleanup EXIT
 json_assert() { python3 -c "import json,sys; d=json.load(sys.stdin); assert $1, d"; }
-action() { local data='{}'; if [[ $# -ge 2 ]]; then data=$2; fi; api-cli run "module/$module/$1" --data "$data"; }
+# The feed timer can hold the operation lock while a native action runs (hosted run 49162351947 hit this on
+# refresh-feed). Retry only the explicit "busy" refusal; any other failure is a real failure.
+action() { local data='{}' o a e; if [[ $# -ge 2 ]]; then data=$2; fi; e="$(mktemp)"; for a in 1 2 3 4 5 6 7 8; do if o="$(api-cli run "module/$module/$1" --data "$data" 2>"$e")"; then rm -f "$e"; printf '%s\n' "$o"; return 0; fi; if [[ "$a" == 8 ]] || ! grep -q 'Feed worker is busy' "$e"; then cat "$e" >&2; rm -f "$e"; return 1; fi; sleep 5; done; }
 probe() {
     ip netns exec csc-attacker curl -sk --interface 11.23.45.3 --max-time 2 -o /dev/null -w '%{http_code}' \
         -H 'Content-Type: application/json' -d '{"username":"admin","password":"wrong-feed-test-password"}' \
