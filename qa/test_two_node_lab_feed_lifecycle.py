@@ -36,7 +36,8 @@ class Hub:
         self.allow = {'198.51.100.240/29'}
         self.feeds, self.entries, self.suppressed = {}, {}, set()
         self.local_bans, self.event_bans = set(), set()
-        self.table, self.fence, self.units_up, self.calls, self.elements = False, False, True, [], 0
+        self.table, self.fence, self.units_up, self.calls = False, False, True, []
+        self.generated = {}
         self.fixture, self.bodies, self.modes = False, {}, {}
         self.fixture_calls = []
 
@@ -87,7 +88,7 @@ class Hub:
 
     def _desc(self, fid):
         f = self.feeds[fid]
-        return {'id': fid, 'enabled': f['enabled'], 'enforce': f['enforce'], 'count': len(self.entries.get(fid, ())), 'last_success': f['last_success'],
+        return {'id': fid, 'enabled': f['enabled'], 'enforce': f['enforce'], 'count': len(self.entries.get(fid, ())) + self.generated.get(fid, 0), 'last_success': f['last_success'],
                 'expires_at': f['expires_at'], 'max_age': f['max_age'], 'error': f['error']}
 
     def a_list_feeds(self, data):
@@ -114,10 +115,8 @@ class Hub:
             if self.m.get('extend_on_failure'):
                 f['expires_at'] = self.now() + f['max_age']
             return {'downloaded': False, 'error': f['error']}
-        self.entries[fid] = set(self.bodies[name])
-        n = self.bodies.get(name + '#count', 0)
-        if n:
-            self.elements = n + len(self.entries[fid])
+        self.entries[fid] = set(self.bodies[name]) | {'2001:4860:abcd::2'}       # the fixture always appends one IPv6 line
+        self.generated[fid] = self.bodies.get(name + '#count', 0) - (7 if self.m.get('short_load') else 0)
         f['last_success'], f['expires_at'], f['error'] = self.now(), self.now() + f['max_age'], ''
         return {'downloaded': True, 'error': ''}
 
@@ -158,7 +157,16 @@ class Hub:
 
     def feed_start_worker_allowed(self): return not self.m.get('no_start')
 
-    def feed_elements(self): return self.elements
+    def feed_elements(self):
+        """Kernel elements of the feed table: 1 baseline allowlist interval + every unsuppressed claim of an enforcing feed."""
+        if not self.table:
+            return 0
+        total = 1
+        for fid, f in self.feeds.items():
+            if f['enabled'] and f['enforce']:
+                total += len(self.entries.get(fid, ())) + self.generated.get(fid, 0) - sum(1 for (sf, _) in self.suppressed if sf == fid)
+        big = any(self.generated.values())          # the kernel defect only shows with the large generation
+        return total + (1 if big and self.m.get('kernel_counts_suppressed') else 0) - (1 if big and self.m.get('kernel_short') else 0)
     def set_allowlist(self, entries): self.allow = set(entries)
 
     # -- allowlist read
@@ -224,7 +232,9 @@ class Happy(unittest.TestCase):
         self.assertEqual(ev['feed_state_before'], ev['feed_state_after'])
         self.assertTrue(ev['backup_contains_feeds_db'])
         res = report.results['feed_resource_100k']['evidence']
-        self.assertGreaterEqual(res['kernel_elements'], 99000)
+        self.assertEqual(res['claims_stored'], 100000)
+        self.assertEqual((res['claims_suppressed'], res['kernel_feed_elements']), (1, 99999))
+        self.assertEqual(res['kernel_elements'], res['kernel_baseline'] + 99997)
         self.assertIn('budget', res)
         dg = report.results['feed_downgrade_rollforward']['evidence']
         self.assertEqual((dg['rolled_back_to'], dg['rolled_forward_to']), (PREV, TARGET))
@@ -257,6 +267,9 @@ class Mutants(unittest.TestCase):
     def test_failed_refresh_that_extends_expiry_is_caught(self): self.check('extend_on_failure', 'feed_absolute_expiry', 'expir|extend')
     def test_no_kernel_rebuild_is_caught(self): self.check('no_rebuild', 'feed_kernel_rebuild', 'rebuil|table')
     def test_low_memory_budget_is_caught(self): self.check('low_memory', 'feed_resource_100k', 'memory|budget')
+    def test_a_load_below_exactly_100000_stored_claims_is_caught(self): self.check('short_load', 'feed_resource_100k', 'claims|100000')
+    def test_kernel_that_still_holds_the_suppressed_address_is_caught(self): self.check('kernel_counts_suppressed', 'feed_resource_100k', 'kernel')
+    def test_kernel_that_lost_an_element_is_caught(self): self.check('kernel_short', 'feed_resource_100k', 'kernel')
     def test_fence_that_leaves_the_table_is_caught(self): self.check('fence_leaves_table', 'feed_downgrade_rollforward', 'table|firewall')
     def test_reactivation_after_roll_forward_is_caught(self): self.check('reactivates_after_forward', 'feed_downgrade_rollforward', 'fence|reactiv')
     def test_bans_lost_over_downgrade_are_caught(self): self.check('lose_bans', 'feed_downgrade_rollforward', 'ban')
@@ -304,10 +317,12 @@ class FixtureCommands(unittest.TestCase):
             self.assertIn(marker, down)
 
     def test_body_generator_stays_in_a_public_unreserved_block_and_under_the_budget(self):
-        cmd = g.feed_body_cmd('feed', ['11.23.45.3'], 99990)
+        cmd = g.feed_body_cmd('feed', ['11.23.45.3', '11.23.45.4'], 99997)      # 99997 + 2 addresses + 1 IPv6 line = exactly 100000
         self.assertIn('12.', cmd)
-        with self.assertRaises(ValueError):
-            g.feed_body_cmd('feed', ['11.23.45.3'], 100000)
+        g.feed_body_cmd('feed', ['11.23.45.3'], 99998)
+        for addresses, generated in ((['11.23.45.3', '11.23.45.4'], 99998), (['11.23.45.3'], 99999), ([], 100000)):
+            with self.assertRaises(ValueError, msg=(len(addresses), generated)):
+                g.feed_body_cmd('feed', addresses, generated)
         with self.assertRaises(ValueError):
             g.feed_body_cmd('../x', [], 0)
 

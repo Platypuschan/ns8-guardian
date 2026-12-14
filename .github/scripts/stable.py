@@ -85,7 +85,9 @@ def fetch_lab_runs(run_ids):
 def check_approval(approval, digest, version):
     comment = api('/issues/comments/' + APPROVAL_RE.fullmatch(approval)[1])
     body = comment.get('body', '')
-    require(comment.get('user', {}).get('login') == OWNER and version in body and digest in body,
+    # Whole tokens only: a substring match would accept '10.0.3.0.1', '0.3.0-rc.1' or a longer/truncated digest.
+    tokens = {t.rstrip('.,:;') for t in re.findall(r'[A-Za-z0-9][A-Za-z0-9._:+-]*', body)}
+    require(comment.get('user', {}).get('login') == OWNER and tokens & {version, 'v' + version} and digest in tokens,
             'Approval comment is not the owner naming this exact version and digest')
 
 
@@ -125,10 +127,31 @@ prepare-feed-rollback (docs/ip-feeds.md).
 '''
 
 
-def check_tags_free(digest, version):
-    for tag in (version, 'latest'):
-        existing = inspect(IMAGE + ':' + tag, optional=True)
-        require(existing is None or existing.get('Digest') == digest, 'Existing OCI tag points to a different digest')
+STABLE_VERSION_RE = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)')
+
+
+def plan_tags(digest, version):
+    """Tags that still need writing, in order. The version tag is immutable: it may only be absent or already this digest.
+    `latest` is a moving tag: absent, already this digest, or an OLDER, fully published stable release (its labelled
+    version has an immutable tag on the same digest). Anything else (newer/equal version, prerelease, unlabelled,
+    drifted version tag) is rejected, so latest can never move backwards or away from a state this workflow cannot explain."""
+    current = inspect(IMAGE + ':' + version, optional=True)
+    require(current is None or current.get('Digest') == digest, 'Existing OCI version tag points to a different digest')
+    todo = [version] if current is None else []
+    latest = inspect(IMAGE + ':latest', optional=True)
+    if latest is None:
+        return todo + ['latest']
+    if latest.get('Digest') == digest:
+        return todo
+    previous = (latest.get('Labels') or {}).get('org.opencontainers.image.version', '')
+    match = STABLE_VERSION_RE.fullmatch(previous)
+    require(match, 'Existing latest is not a labelled stable release')
+    require(tuple(map(int, match.groups())) < tuple(map(int, STABLE_VERSION_RE.fullmatch(version).groups())),
+            'latest would move to an older or equal version')
+    published = inspect(IMAGE + ':' + previous, optional=True)
+    require(published is not None and published.get('Digest') == latest.get('Digest'),
+            'Existing latest has no matching immutable version tag')
+    return todo + ['latest']
 
 
 def promote_stable(run_id, sha, digest, version, lab_runs, approval):
@@ -141,7 +164,7 @@ def promote_stable(run_id, sha, digest, version, lab_runs, approval):
     tag_path, release_path = '/git/ref/tags/v' + version, '/releases/tags/v' + version
     expected = dict(tag_name='v' + version, target_commitish=sha, name='Guardian ' + version, body=notes,
                     draft=False, prerelease=False, make_latest='true')
-    check_tags_free(digest, version)
+    plan_tags(digest, version)
     ref = api(tag_path, optional=True)
     if ref is not None:
         prerelease.check_tag(ref, sha)
@@ -152,11 +175,11 @@ def promote_stable(run_id, sha, digest, version, lab_runs, approval):
         authfile = private + '/auth.json'
         command(['skopeo', 'login', '--authfile', authfile, '--username', os.environ['GITHUB_ACTOR'], '--password-stdin', 'ghcr.io'],
                 input=os.environ['GH_TOKEN'])
-        check_tags_free(digest, version)
         for tag in (version, 'latest'):
-            if inspect(IMAGE + ':' + tag, optional=True) is None:
-                command(['skopeo', 'copy', '--all', '--preserve-digests', '--authfile', authfile,
-                         'docker://' + IMAGE + '@' + digest, 'docker://' + IMAGE + ':' + tag])
+            if tag not in plan_tags(digest, version):   # re-planned with credentials right before EACH write
+                continue
+            command(['skopeo', 'copy', '--all', '--preserve-digests', '--authfile', authfile,
+                     'docker://' + IMAGE + '@' + digest, 'docker://' + IMAGE + ':' + tag])
     for tag in (version, 'latest'):
         require(inspect(IMAGE + ':' + tag).get('Digest') == digest, 'Promoted OCI digest mismatch')
     if ref is None:

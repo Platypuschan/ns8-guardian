@@ -157,6 +157,7 @@ class Boundaries:
         self.criteria = CRITERIA
         self.git_ref = self.release = None
         self.environ = {}
+        self.on_login, self.fail_copy = None, set()
 
     def command(self, args, **kwargs):
         self.commands.append(args)
@@ -179,9 +180,12 @@ class Boundaries:
             else:
                 rc, err = 1, 'manifest unknown'
         elif args[:2] == ['skopeo', 'login']:
-            pass
+            if self.on_login:
+                self.on_login()
         elif args[:2] == ['skopeo', 'copy']:
             assert '--preserve-digests' in args and '--all' in args
+            if args[-1].removeprefix('docker://') in self.fail_copy:
+                return subprocess.CompletedProcess(args, 1, '', 'registry unavailable')
             self.images[args[-1].removeprefix('docker://')] = deepcopy(self.images[args[-2].removeprefix('docker://')])
         elif args[:3] == ['gh', 'run', 'download']:
             number = int(args[3])
@@ -278,6 +282,136 @@ class Promote(unittest.TestCase):
             copies = sum(1 for c in b.commands if c[:2] == ['skopeo', 'copy'])
             s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
             self.assertEqual(sum(1 for c in b.commands if c[:2] == ['skopeo', 'copy']), copies)
+
+
+OLD = 'sha256:' + '1' * 64
+NEWER = 'sha256:' + '2' * 64
+
+
+def publish_stable(b, version, digest, latest=True):
+    """An already published stable version in the fake registry (what a previous stable run leaves behind)."""
+    p = b.s.prerelease
+    image = dict(Digest=digest, Labels={'org.opencontainers.image.version': version})
+    b.images[p.IMAGE + ':' + version] = image
+    if latest:
+        b.images[p.IMAGE + ':latest'] = deepcopy(image)
+
+
+class SecondStable(unittest.TestCase):
+    """`latest` is a moving tag: an OLDER STABLE digest may be replaced by a newer stable one; the version tag stays immutable."""
+
+    def promote(self, mutate=None, expect=None):
+        s = load()
+        b = Boundaries(s)
+        if mutate:
+            mutate(b)
+        with b.context():
+            if expect:
+                with self.assertRaises(expect or s.prerelease.Rejected):
+                    s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+            else:
+                s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+        return s, b
+
+    def copies(self, b):
+        return [c[-1].removeprefix('docker://') for c in b.commands if c[:2] == ['skopeo', 'copy']]
+
+    def digest_of(self, b, tag):
+        return b.images[b.s.prerelease.IMAGE + ':' + tag]['Digest']
+
+    def test_latest_moves_from_an_older_stable_to_the_new_one_and_the_old_version_tag_stays(self):
+        s, b = self.promote(lambda b: publish_stable(b, '0.2.9', OLD))
+        self.assertEqual((self.digest_of(b, VERSION), self.digest_of(b, 'latest'), self.digest_of(b, '0.2.9')), (DIGEST, DIGEST, OLD))
+        self.assertEqual(self.copies(b), [s.prerelease.IMAGE + ':' + VERSION, s.prerelease.IMAGE + ':latest'], 'version tag first, latest last')
+
+    def reject_without_write(self, mutate):
+        s, b = self.promote(mutate, expect=load().prerelease.Rejected)
+        self.assertEqual(self.copies(b), [])
+        self.assertFalse([r for r in b.requests if r[0] == 'POST'])
+        return b
+
+    def test_latest_is_never_moved_backwards_or_from_non_stable_state(self):
+        p = lambda b: b.s.prerelease.IMAGE
+        self.reject_without_write(lambda b: publish_stable(b, '0.4.0', NEWER))                       # downgrade
+        self.reject_without_write(lambda b: publish_stable(b, '0.10.0', NEWER))                      # numeric, not lexical, order
+        self.reject_without_write(lambda b: publish_stable(b, '0.3.0', OLD))                         # same version, other digest
+        self.reject_without_write(lambda b: b.images.update({p(b) + ':latest': dict(Digest=OLD, Labels={'org.opencontainers.image.version': '0.2.0-rc.26'})}))
+        self.reject_without_write(lambda b: b.images.update({p(b) + ':latest': dict(Digest=OLD)}))   # unlabelled
+        self.reject_without_write(lambda b: b.images.update({p(b) + ':latest': dict(Digest=OLD, Labels={'org.opencontainers.image.version': '0.2.9'})}))  # no immutable 0.2.9 tag
+        def drifted(b):
+            publish_stable(b, '0.2.9', OLD)
+            b.images[p(b) + ':0.2.9']['Digest'] = NEWER                                              # version tag differs from latest
+        self.reject_without_write(drifted)
+
+    def test_ref_and_release_conflicts_still_block_before_the_first_registry_write(self):
+        def ref(b):
+            publish_stable(b, '0.2.9', OLD)
+            b.git_ref = dict(object=dict(type='commit', sha='f' * 40))
+        self.reject_without_write(ref)
+        def release(b):
+            publish_stable(b, '0.2.9', OLD)
+            b.release = dict(tag_name='v' + VERSION, target_commitish=SHA, name='other', body='x', draft=False, prerelease=False)
+        self.reject_without_write(release)
+
+    def test_rerun_after_partial_publication_completes_the_missing_tag(self):
+        p = lambda b: b.s.prerelease.IMAGE
+        def version_only(b):                       # first run died after the version tag, latest still the old stable
+            publish_stable(b, '0.2.9', OLD)
+            b.images[p(b) + ':' + VERSION] = dict(Digest=DIGEST)
+        s, b = self.promote(version_only)
+        self.assertEqual(self.copies(b), [p(b) + ':latest'])
+        self.assertEqual(self.digest_of(b, 'latest'), DIGEST)
+        def latest_only(b):                        # latest already new, version tag missing
+            b.images[p(b) + ':latest'] = dict(Digest=DIGEST)
+        s, b = self.promote(latest_only)
+        self.assertEqual(self.copies(b), [p(b) + ':' + VERSION])
+
+    def test_failure_between_the_two_tags_is_recoverable_by_rerun(self):
+        s = load()
+        b = Boundaries(s)
+        publish_stable(b, '0.2.9', OLD)
+        b.fail_copy = {s.prerelease.IMAGE + ':latest'}
+        with b.context():
+            with self.assertRaises(Exception):
+                s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+            self.assertEqual((self.digest_of(b, VERSION), self.digest_of(b, 'latest')), (DIGEST, OLD))
+            self.assertIsNone(b.release, 'no release before both tags are verified')
+            b.fail_copy = set()
+            s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+        self.assertEqual(self.digest_of(b, 'latest'), DIGEST)
+
+    def test_concurrent_newer_stable_between_check_and_write_is_not_overwritten(self):
+        s = load()
+        b = Boundaries(s)
+        publish_stable(b, '0.2.9', OLD)
+        b.on_login = lambda: publish_stable(b, '0.4.0', NEWER)    # another promotion lands after the first inspection
+        with b.context(), self.assertRaises(s.prerelease.Rejected):
+            s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+        self.assertEqual(self.copies(b), [])
+        self.assertEqual(self.digest_of(b, 'latest'), NEWER)
+
+
+class OwnerApproval(unittest.TestCase):
+    def approve(self, body):
+        s = load()
+        b = Boundaries(s)
+        b.comment['body'] = body
+        with b.context():
+            s.check_approval(APPROVAL, DIGEST, VERSION)
+        return s
+
+    def test_exact_tokens_are_accepted_in_ordinary_prose(self):
+        for body in ('Stable approved: %s %s' % (VERSION, DIGEST), 'ok for v%s (ghcr.io/x/guardian@%s).' % (VERSION, DIGEST),
+                     '`%s`\n`%s`' % (VERSION, DIGEST)):
+            self.approve(body)
+
+    def test_loose_substrings_do_not_count_as_naming_the_version_or_digest(self):
+        s = load()
+        for body in ('approved 10.%s.1 %s' % (VERSION, DIGEST), 'approved %s-rc.1 %s' % (VERSION, DIGEST), 'approved 0.3.01 %s' % DIGEST,
+                     'approved %s %s0' % (VERSION, DIGEST), 'approved %s %s' % (VERSION, DIGEST[:-1]),
+                     'approved %s %s' % (VERSION, DIGEST.replace('sha256:', 'sha256:f', 1)[:-1]), 'approved %s' % VERSION, 'approved %s' % DIGEST):
+            with self.subTest(body=body), self.assertRaises(s.prerelease.Rejected):
+                self.approve(body)
 
 
 class Wiring(unittest.TestCase):

@@ -19,11 +19,14 @@ FEED_V6 = '2001:4860:abcd::2'
 FEED_URL = 'https://guardian-feed-fixture.example.net/'
 FEED_ID, EXPIRY_ID = 'lab-feed', 'lab-expiry'
 LOAD_IPS = ['198.51.100.%d' % n for n in range(50, 58)]   # decisions only: not probed
-GENERATED = 99990
+FIXED_LINES = 3                                   # FEED_A, FEED_B and one IPv6 line in every fixture body
+CLAIM_LIMIT = 100000                              # feeds.MAX_ENTRIES: unique stored claims over all feeds
+GENERATED = CLAIM_LIMIT - FIXED_LINES             # 99997 -> exactly 100000 stored claims, the advertised maximum
 
+# Kernel elements are asserted EXACTLY (stored claims - suppressed), not against a floor.
 # Target budget on the 2 vCPU / 3 GiB lab guest for 100k global claims under core load (documented in docs/ip-feeds.md).
 BUDGET = {'apply_wall_s_max': 300, 'min_mem_available_kib_min': 262144, 'local_ban_latency_s_max': 120,
-          'kernel_elements_min': 99900, 'feeds_db_bytes_max': 64 * 1024 * 1024}
+          'feeds_db_bytes_max': 64 * 1024 * 1024}
 
 
 
@@ -160,6 +163,12 @@ def run_feed_lifecycle(hub, previous_digest, target_digest, clock, report):
 
     def resources():
         require_policy()
+        small = _feed(hub, FEED_ID)['count']
+        _require(small == FIXED_LINES, 'small feed holds %d claims, expected %d' % (small, FIXED_LINES))
+        _require(any(c['suppressed'] for c in hub.feed_api('inspect-address', {'address': FEED_B})['claims']), 'premise: %s must be suppressed' % FEED_B)
+        _require(wait_until(clock, lambda: _applied(hub), 120, 5), 'small feed generation not applied before the load')
+        baseline = hub.feed_elements()    # allowlist sets + the unsuppressed small claims (FEED_A, IPv6)
+        expected = baseline - (FIXED_LINES - 1) + CLAIM_LIMIT - 1       # replace those 2 by 100000 claims minus the 1 suppressed
         hub.feed_fixture_body('feed', [FEED_A, FEED_B], GENERATED)
         hub.feed_sampler_start()
         started = hub.now()
@@ -178,12 +187,20 @@ def run_feed_lifecycle(hub, previous_digest, target_digest, clock, report):
             applied_after = hub.now() - started
             _require(wait_until(clock, lambda: not hub.reachable(FEED_A) and not hub.reachable(J_UPDATE_POST), 90, 5), 'enforcement not effective with the large feed')
             _require(wait_until(clock, lambda: all(_decision(hub, ip) is not None for ip in LOAD_IPS), 120, 5), 'load bans not all decided')
+            wait_until(clock, lambda: hub.feed_elements() == expected, 60, 5)
         finally:
             sample = hub.feed_sampler_stop()
         elements = hub.feed_elements()
+        rows = hub.feed_api('list-feeds', {})['feeds']
+        stored = sum(r['count'] for r in rows)
+        suppressed = sum(1 for c in hub.feed_api('inspect-address', {'address': FEED_B})['claims'] if c['suppressed'])
         failures = []
-        if elements < BUDGET['kernel_elements_min']:
-            failures.append('kernel elements %d below %d' % (elements, BUDGET['kernel_elements_min']))
+        if stored != CLAIM_LIMIT or _feed(hub, FEED_ID)['count'] != CLAIM_LIMIT:
+            failures.append('stored claims %d (feed %d), expected exactly %d' % (stored, _feed(hub, FEED_ID)['count'], CLAIM_LIMIT))
+        if suppressed != 1:
+            failures.append('expected exactly the 1 suppressed claim, saw %d' % suppressed)
+        if elements != expected:
+            failures.append('kernel elements %d, expected exactly %d (= baseline %d + stored claims - suppressed - old claims)' % (elements, expected, baseline))
         if applied_after > BUDGET['apply_wall_s_max']:
             failures.append('apply wall %.0f s over budget' % applied_after)
         if sample['min_mem_available_kib'] < BUDGET['min_mem_available_kib_min']:
@@ -200,7 +217,8 @@ def run_feed_lifecycle(hub, previous_digest, target_digest, clock, report):
         hub.feed_fixture_body('feed', [FEED_A, FEED_B])           # back to the small snapshot for the following cases
         hub.feed_api('refresh-feed', {'id': FEED_ID})
         hub.start_feed_worker()
-        return {'claims_global': GENERATED + 3, 'kernel_elements': elements, 'apply_wall_s': round(applied_after, 1),
+        return {'claims_stored': stored, 'claims_suppressed': suppressed, 'kernel_baseline': baseline, 'kernel_elements': elements,
+                'kernel_feed_elements': elements - (baseline - (FIXED_LINES - 1)), 'claim_limit': CLAIM_LIMIT, 'generated_entries': GENERATED, 'apply_wall_s': round(applied_after, 1),
                 'local_ban_latency_s': round(latency, 1), 'sampler': sample, 'budget': BUDGET, 'management_access': access,
                 'core_load': '%d addresses x 6 events during import' % len(LOAD_IPS),
                 'guest': '2 vCPU / 3 GiB lab guest, not a production sizing statement'}

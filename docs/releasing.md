@@ -138,5 +138,13 @@ combinations and at least one with `disk_rollback=true`; lab artifacts expire af
 (an issue/PR comment by the repository owner containing the version and digest). The job runs in the protected
 environment `stable-release`; the owner must add required reviewers there once. It writes OCI tags `x.y.z` and
 `latest` (copy with preserved digests), the Git tag and a non-prerelease GitHub release whose notes quote criteria
-rows 5, 8 and 9 of `docs/stable-criteria.md` verbatim and state that no application adapter is included. Existing
-differing tags or releases are refused, never overwritten.
+rows 5, 8 and 9 of `docs/stable-criteria.md` verbatim and state that no application adapter is included. The
+approval comment must contain the version and the digest as whole tokens (`1.2.3`/`v1.2.3`, `sha256:<64 hex>`);
+substrings of longer versions or digests do not count. The version tag `x.y.z`, the Git tag and the release are
+immutable: an existing one that differs is refused, never overwritten. `latest` is the one moving tag: it may be
+absent, already this digest, or an OLDER stable release (its image label is a stable version, lower than the new one, and
+that version has its own immutable tag on the same digest); a newer/equal version, a prerelease, an unlabelled image
+or a drifted version tag is refused. It is re-planned right before each registry write, the version tag is written
+first and `latest` last. Publication across OCI, Git tag and release is not atomic: after a failed run the
+partial state is completed by re-running with the SAME inputs (only the missing tags/release are written);
+rerunning an older version after a newer stable is `latest` is refused.

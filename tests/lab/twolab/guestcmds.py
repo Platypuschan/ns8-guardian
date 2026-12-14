@@ -249,7 +249,7 @@ FEED_DIR = '/run/guardian-feed-lab'
 FEED_MARKER = 'guardian-feed-fixture-lab'
 FEED_NAME_RE = re.compile(r'[a-z]{1,16}')
 FEED_MODES = ('ok', 'error')
-FEED_MAX_GENERATED = 99999
+FEED_MAX_ENTRIES = 100000      # global stored-claim limit (feeds.MAX_ENTRIES), counted over unique entries of all feeds
 
 FEED_SERVER_PY = r'''
 import http.server, ssl, sys
@@ -331,9 +331,10 @@ def feed_body_cmd(name, addresses, generated=0):
     """Write the fixture body: the given owned addresses, one IPv6 line, plus `generated` public /32s from 12.0.0.0/8."""
     if not FEED_NAME_RE.fullmatch(name or ''):
         raise ValueError('invalid fixture name')
-    if type(generated) is not int or not 0 <= generated <= FEED_MAX_GENERATED:
-        raise ValueError('generated entry count outside 0..%d (feed budget is 100000 including the fixed lines)' % FEED_MAX_GENERATED)
-    lines = [_feed_address(a) for a in addresses] + ['2001:4860:abcd::2']
+    lines = list(dict.fromkeys([_feed_address(a) for a in addresses] + ['2001:4860:abcd::2']))
+    if type(generated) is not int or not 0 <= generated <= FEED_MAX_ENTRIES - len(lines):
+        raise ValueError('generated entry count outside 0..%d (stored-claim limit %d includes the %d fixed lines)'
+                         % (FEED_MAX_ENTRIES - len(lines), FEED_MAX_ENTRIES, len(lines)))
     program = ('import sys\nn=int(sys.argv[2])\nout=open(sys.argv[1],"w")\n'
                'out.write(sys.argv[3].replace(",","\\n")+"\\n")\n'
                'for i in range(1,n+1): out.write("12.%d.%d.%d\\n" % ((i>>16)&255,(i>>8)&255,i&255))\nout.close()\n')

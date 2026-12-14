@@ -50,7 +50,11 @@ services. Put essential management sources in the global allowlist before opt-in
 
 Budgets are 16 MiB per response, 100,000 normalized stored entries globally,
 4,096 CIDRs and 32 temporary source-specific suppressions. Duplicate source claims
-still consume storage budget; do not assume overlap provides unlimited capacity.
+still consume storage budget; do not assume overlap provides unlimited capacity. Stored claims and kernel
+elements differ: the kernel receives the union of enforcing, unexpired claims minus active source suppressions
+(and the allowlist lives in separate sets), so 100,000 stored claims with one suppressed address give 99,999 feed
+elements. The 100,001st unique claim is refused (`tests/test_feeds.py`). The lab case `feed_resource_100k` asserts
+these numbers exactly; that assertion has run only against the offline model, not yet in a real lab on this code.
 Refresh is at least 300 seconds; maximum age is at least the refresh interval and
 at most seven days. The conservative public-address policy can reject feeds
 containing local/special-purpose ranges; rejected updates keep the previous
