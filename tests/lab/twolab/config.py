@@ -27,6 +27,7 @@ class LabConfig:
     core_ref: str
     disk_rollback: bool
     previous_digest: str = ''
+    feed_lifecycle: bool = False
 
     @property
     def module_ref(self):
@@ -60,6 +61,9 @@ def parse_inputs(env):
     flag = env.get('DISK_ROLLBACK', 'false')
     if flag not in ('true', 'false'):
         raise ConfigError('DISK_ROLLBACK must be true or false')
+    feed_flag = env.get('FEED_LIFECYCLE', 'false')
+    if feed_flag not in ('true', 'false'):
+        raise ConfigError('FEED_LIFECYCLE must be true or false')
     previous = env.get('PREVIOUS_DIGEST', '')
     if previous and (not DIGEST_RE.fullmatch(previous) or previous == env.get('MODULE_DIGEST')):
         raise ConfigError('PREVIOUS_DIGEST must be a sha256 digest different from MODULE_DIGEST')
@@ -75,4 +79,5 @@ def parse_inputs(env):
         core_ref=_match(env, 'CORE_REF', REF_RE, 'ns8-stable'),
         disk_rollback=flag == 'true',
         previous_digest=previous,
+        feed_lifecycle=feed_flag == 'true',
     )

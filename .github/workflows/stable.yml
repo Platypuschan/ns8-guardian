@@ -1,0 +1,89 @@
+name: Guardian stable
+# Owner-only promotion of an ALREADY TESTED digest to a stable release (x.y.z, `latest`). Never builds. Gates (checked
+# before any write): successful Validate run on main, hosted two-node lab evidence for this exact digest in both distro
+# combinations incl. feed lifecycle and disk rollback, and an owner comment naming this version and digest.
+# The job uses the protected environment `stable-release`: the owner must configure required reviewers there.
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: Successful Validate Guardian push-to-main run ID
+        required: true
+        type: string
+      tested_sha:
+        description: Exact tested main commit (40 lowercase hex characters)
+        required: true
+        type: string
+      module_digest:
+        description: Immutable tested Guardian module digest (sha256:...)
+        required: true
+        type: string
+      version:
+        description: Stable version x.y.z equal to the tested CATALOG_VERSION (no v prefix, no prerelease suffix)
+        required: true
+        type: string
+      lab_runs:
+        description: Comma separated successful two-node lab run IDs (both distro combinations, feed_lifecycle=true), artifacts kept 14 days
+        required: true
+        type: string
+      approval_url:
+        description: URL of the owner's issue/PR comment that names this version and digest
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: guardian-stable-promotion
+  cancel-in-progress: false
+jobs:
+  offline-regressions:
+    if: >-
+      github.repository == 'Platypuschan/ns8-guardian' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Platypuschan/ns8-guardian
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Offline boundary-stub regressions (not real registry acceptance)
+        run: python3 -m unittest discover -s qa -p 'test_stable*.py' -v
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+  promote:
+    needs: offline-regressions
+    if: >-
+      github.repository == 'Platypuschan/ns8-guardian' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: stable-release
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Platypuschan/ns8-guardian
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require registry transport
+        run: command -v skopeo
+      - name: Promote and verify the immutable tested stable candidate
+        run: python3 .github/scripts/stable.py
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          TESTED_SHA: ${{ inputs.tested_sha }}
+          MODULE_DIGEST: ${{ inputs.module_digest }}
+          VERSION: ${{ inputs.version }}
+          LAB_RUNS: ${{ inputs.lab_runs }}
+          APPROVAL_URL: ${{ inputs.approval_url }}
+          PYTHONDONTWRITEBYTECODE: '1'

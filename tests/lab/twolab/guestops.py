@@ -227,7 +227,8 @@ class GuestOps:
         if not required <= paths or not any(p.startswith('/state/secrets/') for p in paths):
             raise RemoteError('native snapshot missing config, secrets or consistent database dumps')
         return {'snapshot': latest['id'], 'repository': b['repository'], 'path': 'guardian/' + module_uuid,
-                'backup_id': backup_id, 'module_uuid': module_uuid, 'snapshot_time': latest['time']}
+                'backup_id': backup_id, 'module_uuid': module_uuid, 'snapshot_time': latest['time'],
+                'paths': sorted(p for p in paths if p.startswith('/state/backup/'))}
 
     def installed_guardians(self):
         listing = self.api('cluster', 'list-installed-modules', None)
@@ -276,3 +277,81 @@ class GuestOps:
         reply = parse_api(self.guest.run('add-module %s 1' % self.image_ref, timeout=900)[1])
         self.module, self.peer, self._source = g.valid_module(reply['module_id']), name, None
         self.api(self.mod_agent(), 'configure-module', {'role': 'member', 'token': token, 'ban_duration': '30m', 'allowlist': [ALLOWLIST_CIDR]}, secret=True)
+
+    # -- optional feed lifecycle (hub only, disposable guest) -------------------------------------------------
+    def now(self):
+        return float(self.guest.run('date +%s.%N')[1].strip())
+
+    BUSY = 'Feed worker is busy'
+
+    def feed_api(self, action, data, attempts=8):
+        """The feed timer can hold the operation lock while a native action runs (seen in hosted CI): retry only that
+        explicit 'busy' refusal, bounded; every other failure surfaces at once."""
+        for attempt in range(attempts):
+            try:
+                return self.api(self.mod_agent(), action, data)
+            except RemoteError as error:
+                if self.BUSY not in str(error) or attempt == attempts - 1:
+                    raise
+                self.sleep(5)
+
+    def feed_fixture_up(self, addresses):
+        self.guest.run('bash -s', stdin=g.feed_fixture_up_script(self.names, addresses), timeout=300)
+
+    def feed_fixture_down(self):
+        self.guest.run('bash -s', stdin=g.feed_fixture_down_script(self.names), check=False, timeout=120)
+
+    def feed_fixture_body(self, name, addresses, generated=0):
+        self.guest.run(g.feed_body_cmd(name, addresses, generated), timeout=300)
+
+    def feed_fixture_mode(self, name, mode):
+        self.guest.run(g.feed_mode_cmd(name, mode))
+
+    def start_feed_worker(self):
+        self.guest.run('systemctl start %s-feeds.service' % g.valid_module(self.module), timeout=400)
+
+    def nft_delete_feed_table(self):
+        self.guest.run('nft delete table inet guardian_feeds')
+
+    def feed_table_present(self):
+        return self.guest.run('nft list table inet guardian_feeds', check=False)[0] == 0
+
+    def feed_elements(self):
+        return int(self.guest.run(g.feed_elements_cmd())[1].strip())
+
+    def feed_marker_present(self):
+        return self.guest.run('test -e /var/lib/nethserver/%s/state/feed-rollback-prepared' % g.valid_module(self.module), check=False)[0] == 0
+
+    def feed_units_present(self):
+        module = g.valid_module(self.module)
+        out = self.guest.run('runagent -m %s systemctl --user list-unit-files %s-feeds.service %s-feeds.timer --no-legend; true' % (module, module, module), check=False)[1]
+        return bool(out.strip()) and 'feeds' in out
+
+    def feed_sampler_start(self):
+        self.guest.run(g.feed_sampler_start_cmd(self.module))
+
+    def feed_sampler_stop(self):
+        return json.loads(self.guest.run(g.feed_sampler_stop_cmd())[1])
+
+    def allowlist(self):
+        return list(self.api(self.mod_agent(), 'get-configuration', {}).get('allowlist', []))
+
+    def set_allowlist(self, entries):
+        cfg = self.api(self.mod_agent(), 'get-configuration', {})
+        data = {k: cfg[k] for k in ('role', 'hub_host', 'lets_encrypt', 'ban_duration', 'samba_audit', 'community_blocklist', 'community_sharing') if k in cfg}
+        data['allowlist'] = list(entries)
+        self.api(self.mod_agent(), 'configure-module', data, secret=True)
+
+    def local_ban(self, ip):
+        import ipaddress
+        ip = str(ipaddress.ip_address(ip))
+        self.guest.run(g.cscli(self.module, 'decisions', 'add', '--ip', ip, '--duration', '10m', '--reason', 'lab-feed-independent-local'))
+
+    def backup_rebind(self):
+        """After a restore the module has a new instance ID: attach a fresh native backup schedule to the current one."""
+        b = self.backup
+        backup_id = self.api('cluster', 'add-backup', {'name': 'glab-feed', 'repository': b['repository'], 'schedule': 'daily', 'schedule_hint': {},
+                                                       'retention': 3, 'instances': [self.module], 'enabled': True}, timeout=300)
+        if type(backup_id) is not int or backup_id < 1:
+            raise RemoteError('add-backup must return a positive JSON integer')
+        b['backup_id'] = backup_id

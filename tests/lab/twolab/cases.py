@@ -26,7 +26,9 @@ REQUIRED_CASES = [
     'management_source_unaffected',
     'owned_cleanup',
 ]
-OPTIONAL_CASES = ['hub_disk_snapshot_rollback', 'module_update_rollback']
+FEED_CASES = ['feed_policy_enforcement', 'feed_kernel_rebuild', 'feed_native_backup_restore', 'feed_absolute_expiry',
+              'feed_resource_100k', 'feed_downgrade_rollforward']
+OPTIONAL_CASES = ['hub_disk_snapshot_rollback', 'module_update_rollback'] + FEED_CASES
 STATUSES = ('pass', 'fail')
 
 
@@ -35,16 +37,20 @@ class ReportError(ValueError):
 
 
 class Report:
-    def __init__(self, run_id, source, module, disk_rollback=False, sanitizer=None, update_rollback=False):
+    def __init__(self, run_id, source, module, disk_rollback=False, sanitizer=None, update_rollback=False, feed_lifecycle=False):
         from .sanitize import Sanitizer
         self.run_id, self.source, self.module = run_id, source, module
-        self.disk_rollback, self.update_rollback = disk_rollback, update_rollback
+        self.disk_rollback, self.update_rollback, self.feed_lifecycle = disk_rollback, update_rollback, feed_lifecycle
         self.sanitizer = sanitizer or Sanitizer()
         self.results = {}
         self.environment = {}
 
     def required(self):
-        return REQUIRED_CASES + (['hub_disk_snapshot_rollback'] if self.disk_rollback else []) + (['module_update_rollback'] if self.update_rollback else [])
+        feeds = [c for c in FEED_CASES if c != 'feed_downgrade_rollforward'] if self.feed_lifecycle else []
+        if self.feed_lifecycle and self.update_rollback:     # the feed downgrade replaces the generic update rollback
+            feeds.append('feed_downgrade_rollforward')
+        generic = self.update_rollback and not self.feed_lifecycle
+        return REQUIRED_CASES + (['hub_disk_snapshot_rollback'] if self.disk_rollback else []) + (['module_update_rollback'] if generic else []) + feeds
 
     def record(self, case, status, evidence):
         if case not in REQUIRED_CASES + OPTIONAL_CASES:
