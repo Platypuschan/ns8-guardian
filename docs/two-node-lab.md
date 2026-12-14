@@ -88,6 +88,19 @@ decision, in nftables and dropping packets, sync not stale. After the roll-forwa
 digest and a new ban through the event path works. This is an in-place module update, not a backup restore; it does not prove
 that every earlier release is a valid downgrade target.
 
+Optional, only when `feed_lifecycle=true` (then required; hub only, disposable guest, no external network: the feed
+server, probe sources, CA anchor and hosts row exist inside the guest and are removed again; fixture range `11.23.45.0/24`,
+verification stays on). Run after the main scenario and before any disk rollback:
+
+| id | what it establishes |
+|---|---|
+| `feed_policy_enforcement` | preview does not enforce; enforce drops; global allowlist wins; source suppression opens one address; an independent local ban on the suppressed address still drops |
+| `feed_kernel_rebuild` | `inet guardian_feeds` deleted inside the guest is rebuilt from desired state by the worker |
+| `feed_native_backup_restore` | native `module-backup` of an instance with an enforcing feed contains `feeds.db`; after `restore-module` (same UUID) feed state incl. `last_success`/`expires_at` is unchanged (no TTL renewal), suppression survives, the kernel table is rebuilt and enforces |
+| `feed_absolute_expiry` | a failing source never extends `expires_at`; after the absolute expiry (max age 300 s) the claim stops dropping, another long-lived feed still enforces |
+| `feed_resource_100k` | exactly 100,000 unique stored claims (the global limit; 99,997 generated + 3 fixed lines), of which 1 is source-suppressed, so the kernel holds exactly baseline + 99,997 elements (the budget in `feedcases.BUDGET` covers time/memory/size; element counts are exact, not a floor) while 8 addresses x 6 events arrive: apply wall time, MemAvailable minimum, worker RSS, `feeds.db` size, local-ban latency, management access; evidence is measured on the 2 vCPU / 3 GiB lab guest only |
+| `feed_downgrade_rollforward` | needs `previous_digest` of a release without feed support: `prepare-feed-rollback`, then `update-module` to it and back; fence marker, absent feed table/units, bans, UUID and epoch preserved, no reactivation after roll-forward (replaces the generic `module_update_rollback` in that run) |
+
 ### Native NS8 backup/restore vs VM disk snapshot
 
 These are different things and are reported separately. `native_ns8_backup_restore` only passes with evidence that NS8's

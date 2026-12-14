@@ -23,6 +23,7 @@ from .images import ChecksumError, IMAGES, parse_checksums, verify_file
 from .net import net_create_commands, net_delete_commands
 from .resources import Ledger, Names, kvm_rule_path, new_run_id, pick_subnet
 from .sanitize import Sanitizer
+from .feedcases import run_feed_lifecycle
 from .scenario import ALLOWLIST_CIDR, DISK_ROLLBACK_PROBE, run_scenario, run_update_rollback
 from .source import SourceError, expected_runtime_digests, source_evidence
 from .ssh import Guest, RemoteError, subprocess_runner
@@ -574,6 +575,8 @@ class Lab:
         run_scenario(hub=hub, member=member, host=Host(self), clock=Clock(self), report=self.report)
 
     def stage_update_rollback(self):
+        if self.cfg.feed_lifecycle:
+            return      # feed_downgrade_rollforward (prepare-feed-rollback first) replaces the generic update rollback
         class Clock:
             def __init__(inner, lab): inner.lab = lab
             def now(inner): return inner.lab.clock()
@@ -581,6 +584,13 @@ class Lab:
         hub = self.ops['hub']
         hub.prepare_attacker()
         run_update_rollback(hub, self.cfg.previous_digest, self.cfg.module_digest, Clock(self), self.report)
+
+    def stage_feed_lifecycle(self):
+        class Clock:
+            def __init__(inner, lab): inner.lab = lab
+            def now(inner): return inner.lab.clock()
+            def sleep(inner, seconds): inner.lab.sleep(seconds)
+        run_feed_lifecycle(self.ops['hub'], self.cfg.previous_digest, self.cfg.module_digest, Clock(self), self.report)
 
     # -- outputs ----------------------------------------------------------------
     def collect_diagnostics(self):
@@ -686,7 +696,7 @@ class Lab:
             result = self.report.finish(real_ns8=True)
             self.write_public(result, {})
             return 1
-        self.report = Report(run_id=self.run_id, source={}, module={'ref': self.cfg.module_ref}, disk_rollback=self.cfg.disk_rollback, update_rollback=bool(self.cfg.previous_digest),
+        self.report = Report(run_id=self.run_id, source={}, module={'ref': self.cfg.module_ref}, disk_rollback=self.cfg.disk_rollback, update_rollback=bool(self.cfg.previous_digest), feed_lifecycle=self.cfg.feed_lifecycle,
                              sanitizer=self.sanitizer)
         self.report.environment = {'hub_distro': self.cfg.hub_distro, 'member_distro': self.cfg.member_distro, 'vm_cpus': self.cfg.vm_cpus,
                                    'vm_mem_mib': self.cfg.vm_mem_mib, 'disk_gib': self.cfg.disk_gib, 'core_ref': CORE_INSTALLER_REF,
@@ -710,6 +720,8 @@ class Lab:
             if self.cfg.disk_rollback:
                 self.disk_baseline()
             self.stage_scenario()
+            if self.cfg.feed_lifecycle:
+                self.stage_feed_lifecycle()      # before the disk rollback, which reverts the hub to the pre-scenario snapshot
             if self.cfg.disk_rollback:
                 self.stage_disk_rollback()
             if self.cfg.previous_digest:

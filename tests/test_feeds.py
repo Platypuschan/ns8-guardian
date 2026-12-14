@@ -240,6 +240,26 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.list_feeds(now=3000)[0]['last_success'], 1001)
         self.assertEqual(self.store.snapshot(now=87401)['networks'], [])
 
+    def test_the_advertised_maximum_is_exactly_100000_unique_claims_and_one_more_is_refused(self):
+        import ipaddress
+        base = int(ipaddress.IPv4Address('12.0.0.1'))
+        entries = [str(ipaddress.IPv4Address(base + i)) for i in range(100000)]
+        feed = self.add(enabled=True, enforce=True)
+        with self.assertRaises(ValueError):
+            self.store.replace('one', entries + ['12.99.99.99'], feed['revision'], now=1001)        # 100001 in one candidate
+        self.assertEqual(self.store.list_feeds(now=1001)[0]['count'], 0)
+        with self.assertRaises(ValueError):                                                         # the candidate LIST is bounded before de-duplication
+            self.store.replace('one', entries + entries[:5], feed['revision'], now=1001)
+        described = self.store.replace('one', entries, feed['revision'], now=1001)
+        self.assertEqual(described['count'], 100000)
+        self.store.suppress('one', entries[0], 3600, now=1002)
+        networks = self.store.snapshot(now=1003)['networks']
+        self.assertEqual((described['count'], len(networks)), (100000, 99999))                      # stored claims vs kernel desired state
+        self.assertNotIn(entries[0], networks)
+        other = self.add('two', enabled=True, enforce=True)
+        with self.assertRaises(ValueError):
+            self.store.replace('two', ['12.200.0.1'], other['revision'], now=1004)                  # the 100001st unique claim of ANY feed
+
     def test_global_storage_limits_count_expired_disabled_and_overlapping_owners(self):
         import ipaddress
         one = self.add()
