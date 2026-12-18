@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Stock engine image first: Renovate's release policy reads the first FROM as the engine pin.
+FROM docker.io/crowdsecurity/crowdsec:v1.8.1-debian@sha256:a5575ae76abd47635b4d2b292ff0412717172bf3a95cc3cbe21f807fb934620a AS engine-base
+
 # CrowdSec hard-codes the Central API pull interval (pkg/apiserver/apic.go, pullIntervalDefault = 2h, no config
 # key in v1.8.1 or master). Guardian pulls the community list every 12 h, so the stock engine binary is rebuilt from
 # the pinned upstream release with exactly that one constant changed. Everything else (version, tags, static
@@ -21,7 +24,7 @@ RUN grep -q 'pullIntervalDefault       = time.Hour \* 2$' pkg/apiserver/apic.go 
     make crowdsec BUILD_VERSION="${CROWDSEC_VERSION}" DOCKER_BUILD=1 BUILD_STATIC=1 && \
     install -m 0755 cmd/crowdsec/crowdsec /crowdsec
 
-FROM docker.io/crowdsecurity/crowdsec:v1.8.1-debian@sha256:a5575ae76abd47635b4d2b292ff0412717172bf3a95cc3cbe21f807fb934620a
+FROM engine-base
 ARG SOURCE_REVISION=uncommitted
 LABEL org.opencontainers.image.source="https://github.com/Platypuschan/ns8-guardian" \
       org.opencontainers.image.revision="${SOURCE_REVISION}" \
