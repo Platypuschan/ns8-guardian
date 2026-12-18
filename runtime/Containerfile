@@ -1,30 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Stock engine image first: Renovate's release policy reads the first FROM as the engine pin.
-FROM docker.io/crowdsecurity/crowdsec:v1.8.1-debian@sha256:a5575ae76abd47635b4d2b292ff0412717172bf3a95cc3cbe21f807fb934620a AS engine-base
-
-# CrowdSec hard-codes the Central API pull interval (pkg/apiserver/apic.go, pullIntervalDefault = 2h, no config
-# key in v1.8.1 or master). Guardian pulls the community list every 12 h, so the stock engine binary is rebuilt from
-# the pinned upstream release with exactly that one constant changed. Everything else (version, tags, static
-# libre2) follows upstream's `make crowdsec`; the image keeps the stock cscli and all data. When the engine base image
-# below is bumped, bump CROWDSEC_VERSION and CROWDSEC_SHA256 together (the build fails if the constant moved).
-FROM docker.io/library/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS engine-build
-ARG CROWDSEC_VERSION=v1.8.1
-ARG CROWDSEC_SHA256=b676ffb3231d49dd2b036a492906ea096970785678d9f525c09fff00341534c6
-ARG PULL_INTERVAL_HOURS=12
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends build-essential libre2-dev make curl ca-certificates && \
-    rm -rf /var/lib/apt/lists/*
-WORKDIR /src
-RUN curl -fsSL "https://github.com/crowdsecurity/crowdsec/archive/refs/tags/${CROWDSEC_VERSION}.tar.gz" -o crowdsec.tgz && \
-    echo "${CROWDSEC_SHA256}  crowdsec.tgz" | sha256sum -c - && \
-    tar xzf crowdsec.tgz && mv "crowdsec-${CROWDSEC_VERSION#v}" crowdsec
-WORKDIR /src/crowdsec
-RUN grep -q 'pullIntervalDefault       = time.Hour \* 2$' pkg/apiserver/apic.go && \
-    sed -i "s/pullIntervalDefault       = time.Hour \* 2\$/pullIntervalDefault       = time.Hour * ${PULL_INTERVAL_HOURS}/" pkg/apiserver/apic.go && \
-    grep -q "pullIntervalDefault       = time.Hour \* ${PULL_INTERVAL_HOURS}\$" pkg/apiserver/apic.go && \
-    make crowdsec BUILD_VERSION="${CROWDSEC_VERSION}" DOCKER_BUILD=1 BUILD_STATIC=1 && \
-    install -m 0755 cmd/crowdsec/crowdsec /crowdsec
-
-FROM engine-base
+FROM docker.io/crowdsecurity/crowdsec:v1.8.1-debian@sha256:a5575ae76abd47635b4d2b292ff0412717172bf3a95cc3cbe21f807fb934620a
 ARG SOURCE_REVISION=uncommitted
 LABEL org.opencontainers.image.source="https://github.com/Platypuschan/ns8-guardian" \
       org.opencontainers.image.revision="${SOURCE_REVISION}" \
@@ -40,7 +15,6 @@ RUN mkdir -p /etc/crowdsec /var/lib/crowdsec/data && \
     cp -a /etc/crowdsec/. /staging/etc/crowdsec/ && \
     cp -a /var/lib/crowdsec/data/. /staging/var/lib/crowdsec/data/ && \
     find /staging/etc/crowdsec /staging/var/lib/crowdsec/data -type f -exec sha256sum '{}' + > /ruleset-manifest.sha256
-COPY --from=engine-build /crowdsec /usr/local/bin/crowdsec
 COPY runtime/disable-hub-downloads.sh /usr/local/libexec/disable-hub-downloads.sh
 RUN bash /usr/local/libexec/disable-hub-downloads.sh /docker_start.sh && bash -O extglob -n /docker_start.sh
 ENV DISABLE_ONLINE_API=true NO_HUB_UPGRADE=true

@@ -47,10 +47,8 @@ for (const [file, expectedCount] of fixtures) {
 }
 
 const runtimeSource = await fs.readFile('runtime/Containerfile', 'utf8');
-// Image pins only: the builder stage's `apt-get install` packages are unversioned `deb` deps with nothing to update.
-const runtimeDeps = (await extractDockerfile(runtimeSource, 'runtime/Containerfile', {})).deps.filter(d => d.datasource === 'docker');
-assert.deepEqual(runtimeDeps.map(d => d.depName), ['docker.io/crowdsecurity/crowdsec', 'docker.io/library/golang']);
-for (const dep of runtimeDeps) assert.match(dep.currentDigest, /^sha256:[a-f0-9]{64}$/, dep.depName);
+const runtimeDeps = (await extractDockerfile(runtimeSource, 'runtime/Containerfile', {})).deps;
+assert.equal(runtimeDeps.length, 1);
 assert.equal(runtimeDeps[0].depName, 'docker.io/crowdsecurity/crowdsec');
 assert.ok(runtimeSource.includes(`${runtimeDeps[0].depName}:${runtimeDeps[0].currentValue}@${runtimeDeps[0].currentDigest}`));
 assert.match(runtimeDeps[0].currentDigest, /^sha256:[a-f0-9]{64}$/);
@@ -58,7 +56,7 @@ const unpinnedRuntime = await extractDockerfile(runtimeSource.replace(`@${runtim
 assert.equal(unpinnedRuntime.deps[0].currentValue, runtimeDeps[0].currentValue);
 assert.equal(unpinnedRuntime.deps[0].currentDigest, undefined);
 extracted += runtimeDeps.length;
-console.log('PASS native Dockerfile extraction: runtime/Containerfile: engine + engine-builder tag + digest');
+console.log('PASS native Dockerfile extraction: runtime/Containerfile: engine tag + digest');
 
 async function rule(input) {
   return applyPackageRules({ ...config, packageName: input.depName, ...input });

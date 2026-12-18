@@ -85,9 +85,6 @@ bouncer blocks like local bans (origin `CAPI`). Rules of the design:
 - Registration and the list download need internet. If the API is unreachable at engine start, the engine starts offline
   (local protection is never taken down by it) and the next start retries; a failed registration is shown in the status
   and retried hourly.
-- The engine pulls the list every 12 hours (CrowdSec's own default is 2 hours and is hard-coded there; Guardian's engine
-  image is built from the pinned upstream release with only that constant changed, see `runtime/Containerfile`). Imported
-  entries stay valid for days, so the longer interval does not leave gaps.
 - Imported entries are not local bans: they are not replicated to other Guardian nodes (enable it on every node that
   should use it), not listed as local bans, and the allowlist applies.
 - A second switch *share signals* additionally sends attacker address, time and rule of local detections to CrowdSec
