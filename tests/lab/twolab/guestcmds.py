@@ -235,7 +235,9 @@ HTTP_SCAN_PY = (
 def http_scan_cmd(names, source_ip, paths=HTTP_SCAN_PATHS):
     """A path scan against the guest's Traefik (unknown host -> 404): the access log, not an application event, must ban it."""
     source = _synthetic_source(source_ip)
-    return 'ip netns exec %s timeout 120 python3 -c %s %s %s %d' % (
+    # rc 124 = `timeout` cut the scan off (after the ban every request waits for its socket timeout): expected, the
+    # scenario asserts the decision, nftables entry and drop afterwards. Any other non-zero rc is a real failure.
+    return 'ip netns exec %s timeout 120 python3 -c %s %s %s %d; rc=$?; [ "$rc" -eq 124 ] && rc=0; exit "$rc"' % (
         attacker_ns(names), shlex.quote(HTTP_SCAN_PY), source, GUEST_ATTACK_IP, int(paths))
 
 
