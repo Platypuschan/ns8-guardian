@@ -19,6 +19,29 @@ from twolab.resources import Names  # noqa: E402
 NAMES = Names('a1b2c3d4', '/w')
 
 
+class HttpScanProbeExit(unittest.TestCase):
+    """The scan probe runs under `timeout 120`; once the ban lands every request waits for the 5 s socket timeout, so the
+    probe can legitimately be cut off (rc 124). That must not fail the case: the ban/drop is asserted afterwards."""
+
+    def run_probe(self, rc):
+        with tempfile.TemporaryDirectory() as d:
+            stub = Path(d) / 'ip'
+            stub.write_text('#!/bin/sh\nexit %d\n' % rc)
+            stub.chmod(0o755)
+            env = dict(os.environ, PATH=d + os.pathsep + os.environ['PATH'])
+            return subprocess.run(['bash', '-c', g.http_scan_cmd(NAMES, '198.51.100.77')], env=env).returncode
+
+    def test_a_timeout_cut_off_is_not_an_error(self):
+        self.assertEqual(self.run_probe(124), 0)
+
+    def test_success_is_success(self):
+        self.assertEqual(self.run_probe(0), 0)
+
+    def test_real_failures_still_fail(self):
+        self.assertEqual(self.run_probe(1), 1)
+        self.assertEqual(self.run_probe(2), 2)
+
+
 class SafeCommands(unittest.TestCase):
     def test_module_ids_are_validated(self):
         self.assertEqual(g.valid_module('guardian1'), 'guardian1')
