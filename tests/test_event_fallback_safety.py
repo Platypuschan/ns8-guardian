@@ -14,7 +14,7 @@ from cscompanion.hybrid import Store
 
 class EventFallbackSafetyTests(unittest.TestCase):
     def test_source_lifecycle_never_removes_application_router_fallbacks(self):
-        kinds = ('gitea', 'vaultwarden', 'organizr', 'adguard', 'maubot', 'ntfy')
+        kinds = ('gitea', 'vaultwarden', 'organizr', 'adguard', 'maubot', 'ntfy', 'obsidian-livesync')
         found = {kind: [{'module': kind + '1'}, {'module': kind + '2'}]
                  for kind in kinds}
         with tempfile.TemporaryDirectory() as directory, patch.dict(

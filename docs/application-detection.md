@@ -50,6 +50,15 @@ Traefik log of the last seven days.
   counted: they are the normal answer to a misconfigured or anonymous client. A client with a revoked token reconnects with
   a growing back-off (about every two minutes at the end) and stays below the leak rate (replay case in the fixtures).
   Not verified: how often real apps retry with a bad token.
+- **Obsidian LiveSync (CouchDB 3.5.3)** (verified live on node2, module 0.4.6): wrong password or unknown user answers 401 on any
+  path (GET with Basic auth as the plugin sends it, `POST /_session`), success 200, foreign database 403, first-sync
+  checkpoint lookups `/<db>/_local/...` 404. CouchDB's own lock-out (5 failures) sees only the node's address behind
+  Traefik: it locked every user name, including the administrator, for everyone, so the module sets it to `warn` (module
+  0.4.7) and `ns8/ns8-obsidian-livesync-bf` counts 401 per real client address (8 in a burst or above one per minute).
+  The stock 401 rule counts `POST` only, so Basic-auth GETs were not covered (60 wrong GETs: no ban). 403/404 are not
+  counted. Not covered: stock `http-probing` counts 404/403 and can ban an address behind which many new devices
+  do their first sync at once (seen at 11 events, threshold 10, together with deliberate 403 probes); not verified with
+  real plugin clients.
 - **Samba, SSH**: already covered through their own audit/journal sources (no web path).
 
 ## Real traffic (node2, seven days, Traefik log)
