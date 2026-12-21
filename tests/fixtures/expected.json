@@ -23,7 +23,8 @@
     "198.51.100.111": "ns8/ns8-maubot-bf",
     "198.51.100.115": "ns8/ns8-ntfy-bf",
     "198.51.100.88": "ns8/ns8-gitea-2fa-bf",
-    "198.51.100.89": "ns8/ns8-gitea-2fa-bf"
+    "198.51.100.89": "ns8/ns8-gitea-2fa-bf",
+    "198.51.100.121": "ns8/ns8-obsidian-livesync-bf"
   },
   "not_banned": [
     "198.51.100.22",
@@ -57,12 +58,15 @@
     "198.51.100.118",
     "198.51.100.119",
     "198.51.100.120",
-    "198.51.100.90"
+    "198.51.100.90",
+    "198.51.100.122",
+    "198.51.100.123"
   ],
   "not_by": {
     "198.51.100.26": "ns8/ns8-admin-bf",
     "198.51.100.29": "ns8/ns8-admin-bf",
     "198.51.100.111": "LePresidente/http-generic-401-bf",
-    "198.51.100.115": "LePresidente/http-generic-401-bf"
+    "198.51.100.115": "LePresidente/http-generic-401-bf",
+    "198.51.100.121": "LePresidente/http-generic-401-bf"
   }
 }

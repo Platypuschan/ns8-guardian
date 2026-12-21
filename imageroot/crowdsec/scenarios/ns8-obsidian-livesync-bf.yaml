@@ -1,0 +1,23 @@
+# Obsidian LiveSync (CouchDB) credential brute force: a wrong password or unknown user answers 401 on any path, GET or POST.
+# The module turns CouchDB's own lock-out off (it would only see the node's address behind Traefik), so this rule is the
+# brute-force protection on the real client address. 403 and 404 are not counted: first-sync checkpoint lookups are 404.
+# A device with a changed password gives up or retries slowly (below the leak rate).
+{
+  "type": "leaky",
+  "name": "ns8/ns8-obsidian-livesync-bf",
+  "description": "Obsidian LiveSync (CouchDB) credential brute force (wrong password answers 401)",
+  "filter": "evt.Meta.ns8_log == 'traefik' && evt.Meta.ns8_app == 'obsidian-livesync' && evt.Meta.http_status == '401'",
+  "groupby": "evt.Meta.source_ip",
+  "capacity": 8,
+  "leakspeed": "1m",
+  "blackhole": "1m",
+  "labels": {
+    "service": "ns8",
+    "behavior": "http:bruteforce",
+    "classification": [
+      "attack.T1110"
+    ],
+    "label": "Obsidian LiveSync credential brute force (wrong password answers 401)",
+    "remediation": true
+  }
+}

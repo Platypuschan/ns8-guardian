@@ -47,6 +47,7 @@ class DiscoveryTests(unittest.TestCase):
         env("home/adguard1/.config/state/environment", "MODULE_ID=adguard1\nIMAGE_URL=ghcr.io/platypuschan/adguard-home:0.1.10\n")
         env("home/ntfy2/.config/state/environment", "MODULE_ID=ntfy2\nIMAGE_URL=ghcr.io/platypuschan/ntfy-reworked:0.6.5\n")
         env("home/maubot1/.config/state/environment", "MODULE_ID=maubot1\nIMAGE_URL=ghcr.io/platypuschan/maubot:0.1.14\n")
+        env("home/obsidian-livesync1/.config/state/environment", "MODULE_ID=obsidian-livesync1\nIMAGE_URL=ghcr.io/platypuschan/obsidian-livesync:0.4.6\n")
         env("home/other1/.config/state/environment", "MODULE_ID=other1\nOTHER_IMAGE=x\n")
         # Loki runs its own Traefik proxy; seen on a real NS8 node.
         env("home/loki1/.config/state/environment", "MODULE_ID=loki1\nIMAGE_URL=ghcr.io/nethserver/loki:3.4.0\nTRAEFIK_IMAGE=docker.io/traefik:v3.7.11\n")
@@ -57,7 +58,7 @@ class DiscoveryTests(unittest.TestCase):
     def test_kinds_and_owners(self):
         with tempfile.TemporaryDirectory() as root:
             self.tree(root)
-            uids = {"traefik1": 1001, "gitea2": 1002, "organizr1": 1003, "loki1": 1004, "vaultwarden1": 1005, "adguard1": 1006, "ntfy2": 1007, "maubot1": 1008, "other1": 1009}
+            uids = {"traefik1": 1001, "gitea2": 1002, "organizr1": 1003, "loki1": 1004, "vaultwarden1": 1005, "adguard1": 1006, "ntfy2": 1007, "maubot1": 1008, "other1": 1009, "obsidian-livesync1": 1010}
             with mock.patch.object(discovery, "uid_of", side_effect=lambda m: uids.get(m)):
                 found = discovery.discover(root)
         self.assertEqual(found["traefik"], [{"module": "traefik1", "uid": 1001, "rootfull": False}])
@@ -68,6 +69,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(found["samba"], [{"module": "samba1", "uid": 0, "rootfull": True}])
         self.assertEqual([i["module"] for i in found["ntfy"]], ["ntfy2"])
         self.assertEqual([i["module"] for i in found["maubot"]], ["maubot1"])
+        self.assertEqual([i["module"] for i in found["obsidian-livesync"]], ["obsidian-livesync1"])
         self.assertNotIn("other1", [i["module"] for items in found.values() for i in items])
 
     def test_module_without_user_is_skipped(self):
