@@ -146,3 +146,18 @@ or a drifted version tag is refused. It is re-planned right before each registry
 first and `latest` last. Publication across OCI, Git tag and release is not atomic: after a failed run the
 partial state is completed by re-running with the SAME inputs (only the missing tags/release are written);
 rerunning an older version after a newer stable is `latest` is refused.
+
+
+## Stable approval check and the operator setting (G1)
+
+`stable.py` verifies, before its first registry or GitHub write, that the approvals of **this** run
+(`GET /actions/runs/{run_id}/approvals`) contain an entry with `state: approved`, made by the repository owner, for the
+environment `stable-release`. A run that GitHub started without a reviewer decision (administrator bypass, entry
+`skipped`), an approval by another account, for another environment, or an unreadable record stops the promotion
+with the fixed message `No approval of the owner for environment stable-release on this run` and nothing is written. No
+comment is required.
+
+**Operator point (not changeable from this repository):** the environment currently has `can_admins_bypass: true` and
+`prevent_self_review: false`. The check above makes a bypass unusable for promotions, but the setting itself stays an
+owner decision: disable "Allow administrators to bypass configured protection rules" in
+Settings → Environments → stable-release if the environment should also refuse to start the job.

@@ -154,6 +154,7 @@ class Boundaries:
         self.criteria = CRITERIA
         self.git_ref = self.release = None
         self.environ = {}
+        self.approvals = [dict(state='approved', comment='', user={'login': REPO.split('/')[0]}, environments=[{'name': 'stable-release'}])]
         self.on_login, self.fail_copy = None, set()
 
     def command(self, args, **kwargs):
@@ -203,6 +204,8 @@ class Boundaries:
             result = dict(total_count=len(self.jobs), jobs=self.jobs)
         elif path.startswith('/actions/runs/') and path.rsplit('/', 1)[1].isdigit():
             result = self.lab_meta[int(path.rsplit('/', 1)[1])]
+        elif path == '/actions/runs/777/approvals':
+            result = self.approvals
         elif path == '/issues/comments/5551':
             result = self.comment
         elif path == '/git/ref/tags/v' + VERSION:
@@ -230,7 +233,7 @@ class Boundaries:
         stack.enter_context(patch.object(p.subprocess, 'run', self.command))
         stack.enter_context(patch.object(p, 'urlopen', self.http))
         stack.enter_context(patch.dict(p.os.environ, {'GH_TOKEN': 'secret-token', 'GITHUB_REPOSITORY': REPO, 'GITHUB_REF': 'refs/heads/main',
-                                                      'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_ACTOR': 'operator'}))
+                                                      'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_ACTOR': 'operator', 'GITHUB_RUN_ID': '777'}))
         return stack
 
 
@@ -384,6 +387,61 @@ class SecondStable(unittest.TestCase):
             s.promote_stable('123', SHA, DIGEST, VERSION, LABS)
         self.assertEqual(self.copies(b), [])
         self.assertEqual(self.digest_of(b, 'latest'), NEWER)
+
+
+class OwnerApproval(unittest.TestCase):
+    """G1: the promotion needs a positive, run-specific owner approval of environment stable-release before any write."""
+    def attempt(self, approvals, run_id='777', error=False):
+        s = load()
+        b = Boundaries(s)
+        b.approvals = approvals
+        with b.context() as stack:
+            if run_id is None:
+                del s.prerelease.os.environ['GITHUB_RUN_ID']
+            if error:
+                b.approvals = None
+            try:
+                s.promote_stable('123', SHA, DIGEST, VERSION, LABS)
+                outcome = 'promoted'
+            except s.prerelease.Rejected as exc:
+                outcome = str(exc)
+        copies = [c for c in b.commands if c[:2] == ['skopeo', 'copy']]
+        posts = [r for r in b.requests if r[0] == 'POST']
+        return outcome, copies, posts, b
+
+    def entry(self, **kw):
+        return dict(dict(state='approved', comment='', user={'login': 'Platypuschan'}, environments=[{'name': 'stable-release'}]), **kw)
+
+    def test_a_positive_owner_approval_promotes(self):
+        outcome, copies, posts, _ = self.attempt([self.entry()])
+        self.assertEqual(outcome, 'promoted'); self.assertEqual(len(copies), 2); self.assertEqual(len(posts), 2)
+
+    def test_admin_bypass_recorded_as_skipped_never_promotes_and_writes_nothing(self):
+        for approvals in ([self.entry(state='skipped')],                           # the shape read from run 52115164296
+                          [], [self.entry(state='rejected')],
+                          [self.entry(user={'login': 'someone-else'})],            # approved by another account
+                          [self.entry(environments=[{'name': 'staging'}])],        # approval for another environment
+                          [self.entry(environments=[])], [{'state': 'approved'}], ['approved'], {'state': 'approved'}):
+            with self.subTest(approvals=approvals):
+                outcome, copies, posts, b = self.attempt(approvals)
+                self.assertRegex(outcome, r'^(No approval of the owner for environment stable-release on this run|Stable approval record unreadable)$')
+                self.assertNotEqual(outcome, 'promoted')
+                self.assertEqual((copies, posts), ([], []))
+                self.assertFalse([c for c in b.commands if c[:2] == ['skopeo', 'login']], 'not even a registry login')
+
+    def test_a_missing_run_id_fails_closed(self):
+        outcome, copies, posts, _ = self.attempt([self.entry()], run_id=None)
+        self.assertEqual((outcome, copies, posts), ('Stable approval cannot be checked: no workflow run id', [], []))
+
+    def test_an_approval_of_another_run_does_not_count(self):
+        s = load(); b = Boundaries(s)
+        with b.context(), patch.dict(s.prerelease.os.environ, {'GITHUB_RUN_ID': '778'}):
+            with self.assertRaises(AssertionError):      # the stub only knows run 777: another run id is a different record
+                s.promote_stable('123', SHA, DIGEST, VERSION, LABS)
+        self.assertEqual([c for c in b.commands if c[:2] == ['skopeo', 'copy']], [])
+
+    def test_workflow_passes_its_own_run_id_to_the_script(self):
+        self.assertIn('GITHUB_RUN_ID: ${{ github.run_id }}', (ROOT / '.github/workflows/stable.yml').read_text())
 
 
 class Wiring(unittest.TestCase):

@@ -3,7 +3,9 @@
 
 Same trust model as prerelease.py (runs from the dispatched main snapshot, fixed failure text, no writes before all
 gates), plus: hosted two-node lab evidence for the exact digest in both distro combinations. The owner's approval
-is the required-reviewer click on the protected GitHub environment `stable-release`."""
+is the required-reviewer click on the protected GitHub environment `stable-release`; the script verifies it positively
+(an `approved` entry of this run, by the owner, for that environment) before the first write. Disabling the
+administrator bypass of the environment is an operator setting this repository cannot change itself."""
 import json
 import os
 import re
@@ -142,8 +144,29 @@ def plan_tags(digest, version):
     return todo + ['latest']
 
 
+ENVIRONMENT = 'stable-release'
+
+
+def require_environment_approval(current_run):
+    """Positive, run-specific proof of the owner's required-reviewer decision, before any write.
+
+    A run that merely executes inside the protected environment is not proof: an administrator who may bypass
+    the environment (`can_admins_bypass`) starts the same job, and GitHub then records the approval as
+    `skipped`, not `approved`. Only an entry of THIS run, for exactly this environment, with state `approved`
+    by the repository owner passes; everything else, including an unreadable record, fails closed."""
+    require(re.fullmatch(r'[1-9][0-9]*', current_run or ''), 'Stable approval cannot be checked: no workflow run id')
+    approvals = api('/actions/runs/' + current_run + '/approvals')
+    require(isinstance(approvals, list), 'Stable approval record unreadable')
+    owner = REPO.split('/')[0]
+    require(any(isinstance(a, dict) and a.get('state') == 'approved'
+                and ENVIRONMENT in [e.get('name') for e in a.get('environments') or [] if isinstance(e, dict)]
+                and (a.get('user') or {}).get('login') == owner for a in approvals),
+            'No approval of the owner for environment stable-release on this run')
+
+
 def promote_stable(run_id, sha, digest, version, lab_runs):
     validate_stable_inputs(run_id, sha, digest, version, lab_runs)
+    require_environment_approval(os.environ.get('GITHUB_RUN_ID'))
     prerelease.preflight(run_id, sha, digest, version, validator=lambda *a: None)
     ids = lab_runs.split(',')
     evidence = check_lab_evidence(fetch_lab_runs(ids), digest, sha, version)
