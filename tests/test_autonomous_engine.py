@@ -85,6 +85,39 @@ class EngineTests(unittest.TestCase):
         self.attack(b,'198.51.100.7'); time.sleep(5)
         self.assertFalse(any(r['value']=='198.51.100.7' for r in bl.decisions()))
         print('PASS reconnect imports without renewal/echo, origin unban preserves independent local ban, IPv6 TTL and local allowlist')
+    def test_unban_before_ack_survives_an_engine_restart_and_new_events_ban_again(self):
+        """G2 with the pinned engine: ban -> operator unban before ACK -> restart -> no ban without a new event;
+        a genuinely new event burst after the unban bans normally."""
+        import datetime as dt
+        state,name,lapi=self.engine('unban-before-ack',41441)
+        store=hybrid.Store(state)
+        consumer=lambda:store.event_consumer_state(name,'/events/auth.jsonl')
+        wait(lambda:consumer() and consumer()['ready'])
+        token=store.add_source('app','gitea1')
+        def burst(n):
+            for _ in range(n):
+                store.accept_event(token,dict(schema_version=1,id=str(uuid.uuid4()),event='authentication_failed',source_ip='203.0.113.79',
+                    occurred_at=dt.datetime.now(dt.timezone.utc).isoformat().replace('+00:00','Z')))
+        banned=lambda:any(d['value']=='203.0.113.79' for d in lapi.decisions())
+        burst(6)
+        self.assertEqual(store.deliver_events(consumer_state=consumer),6)
+        wait(banned)
+        self.assertEqual(store.event_status()['unacked'],6)
+        for row in lapi.decisions():
+            if row['value']=='203.0.113.79': lapi.delete(row['id'])
+        store.note_unban('203.0.113.79')
+        self.assertFalse(banned())
+        run('podman','restart',name)
+        wait(lambda:consumer() and consumer()['ready'])
+        result=store.ack_events(consumer)
+        self.assertEqual(result['requeued'],0)
+        self.assertEqual(store.deliver_events(consumer_state=consumer),0)
+        time.sleep(15)
+        self.assertFalse(banned(),'restart must not ban again without a new event')
+        burst(6)                                       # new evidence after the unban
+        self.assertEqual(store.deliver_events(consumer_state=consumer),6)
+        wait(banned)
+        print('PASS unban before ACK holds across an engine restart; new events ban normally')
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.state=Path(self.tmp.name)
         self.prefix='hybrid-'+uuid.uuid4().hex[:10]; self.containers=[]

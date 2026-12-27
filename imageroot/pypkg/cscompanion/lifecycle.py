@@ -26,6 +26,42 @@ def systemctl(*args, check=True):
     return run(["systemctl", *args], check=check)
 
 
+WRITER_STOP_TIMEOUT = 60
+WRITER_STOP_INTERVAL = 0.5
+
+
+def stop_writers_confirmed(units, timeout=None, interval=None, sleep=time.sleep):
+    """Stop every existing unit of ``units`` and prove that none is running.
+
+    Units that are not installed (the optional feed timer/service, or a role the
+    module does not run) are skipped; a unit that exists must end up inactive or
+    failed. Anything else (a failed stop, a stop that does not finish, a partial
+    stop) raises before any caller touches a database."""
+
+    timeout = WRITER_STOP_TIMEOUT if timeout is None else timeout
+    interval = WRITER_STOP_INTERVAL if interval is None else interval
+    present = []
+    for unit in units:
+        load = systemctl("show", "-p", "LoadState", "--value", unit, check=False)
+        if load.returncode == 0 and load.stdout.strip() == "not-found":
+            continue
+        present.append(unit)
+    if present:
+        systemctl("stop", *present, check=False)
+    deadline = time.monotonic() + timeout
+    while True:
+        running = []
+        for unit in present:
+            state = systemctl("is-active", unit, check=False).stdout.strip()
+            if state not in ("inactive", "failed"):
+                running.append(unit + ":" + (state or "unknown"))
+        if not running:
+            return present
+        if time.monotonic() >= deadline:
+            raise RuntimeError("These units are not stopped (%s); the databases were not changed" % ", ".join(running))
+        sleep(interval)
+
+
 def cscli(*args, check=True, timeout=60):
     result = run(["podman", "exec", module_id(), "cscli", *args], check=False, timeout=timeout)
     if check and result.returncode:

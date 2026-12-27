@@ -205,6 +205,78 @@ class AckTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT ip FROM unbans').fetchone()[0], '203.0.113.77')
 
 
+class UnbanBeforeAckTests(unittest.TestCase):
+    """An operator unban holds for evidence that exists at that moment, not for later events (G2)."""
+    setUp = AckTests.setUp
+    send = AckTests.send
+    deliver = AckTests.deliver
+    tick = AckTests.tick
+    rows = AckTests.rows
+
+    def log_ids(self):
+        return [json.loads(l)['id'] for l in self.log.read_text().splitlines()]
+
+    def test_unacked_events_are_not_requeued_after_an_unban_and_a_restart(self):
+        old = self.send(6)
+        self.assertEqual(self.deliver(), 6)
+        self.engine.consume()
+        self.tick(1)                                   # inside the ACK window: still unacknowledged
+        self.assertEqual(self.store.event_status()['unacked'], 6)
+        self.tick(1)
+        self.store.note_unban('203.0.113.50')
+        self.engine.restart()
+        self.assertEqual(self.store.ack_events(self.engine.state), {'acked': 0, 'requeued': 0, 'replayed': 0})
+        self.assertEqual(self.deliver(), 0)
+        ids = self.log_ids()
+        self.assertTrue(all(ids.count(e['id']) == 1 for e in old), 'no old event is fed to the new engine again')
+        self.assertEqual(self.store.event_status()['unacked'], 0)
+
+    def test_events_accepted_after_the_unban_are_delivered_and_survive_a_restart(self):
+        self.send(3)
+        self.deliver()
+        self.tick(1)
+        self.store.note_unban('203.0.113.50')
+        self.tick(1)
+        fresh = self.send(2)                           # genuinely new failures after the unban
+        self.assertEqual(self.deliver(), 2)
+        self.engine.restart()                          # lost before consumption: must be requeued
+        self.assertEqual(self.store.ack_events(self.engine.state)['requeued'], 2)
+        self.assertEqual(self.deliver(), 2)
+        ids = self.log_ids()
+        self.assertTrue(all(ids.count(e['id']) == 2 for e in fresh))
+
+    def test_queued_events_of_the_unbanned_address_are_neutralized_other_addresses_are_not(self):
+        a = self.send(2, '203.0.113.50')
+        b = self.send(2, '203.0.113.51')
+        self.tick(1)
+        self.store.note_unban('203.0.113.50')
+        self.assertEqual(self.deliver(), 2)
+        ids = self.log_ids()
+        self.assertFalse(any(e['id'] in ids for e in a))
+        self.assertTrue(all(e['id'] in ids for e in b))
+
+    def test_ordinary_unacked_requeue_without_unban_is_unchanged(self):
+        events = self.send(4)
+        self.deliver()
+        self.engine.restart()
+        self.assertEqual(self.store.ack_events(self.engine.state)['requeued'], 4)
+        self.assertEqual(self.deliver(), 4)
+
+    def test_pending_events_survive_a_restore_epoch_and_are_delivered(self):
+        """Judged on purpose: events accepted but never delivered are real evidence, not stale state.
+        They are kept after new_epoch(); an unban recorded in the same database still suppresses them."""
+        kept = self.send(2, '203.0.113.60')
+        gone = self.send(1, '203.0.113.61')
+        self.tick(1)
+        self.store.note_unban('203.0.113.61')
+        self.store.new_epoch()
+        self.engine.restart()
+        self.assertEqual(self.deliver(), 2)
+        ids = self.log_ids()
+        self.assertTrue(all(e['id'] in ids for e in kept))
+        self.assertNotIn(gone[0]['id'], ids)
+
+
 if __name__ == '__main__':
     unittest.main()
 

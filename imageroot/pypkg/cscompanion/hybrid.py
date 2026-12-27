@@ -378,9 +378,20 @@ class Store:
 
     def note_unban(self, ip):
         """Remember an operator unban so replay never re-feeds events from before it."""
+        ip = str(ipaddress.ip_address(ip))
+        now = time.time()
         with self.connect() as db:
-            db.execute('INSERT OR REPLACE INTO unbans VALUES(?,?)', (str(ipaddress.ip_address(ip)), time.time()))
-            db.execute('DELETE FROM unbans WHERE at<?', (time.time() - 7 * 86400,))
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('INSERT OR REPLACE INTO unbans VALUES(?,?)', (ip, now))
+            db.execute('DELETE FROM unbans WHERE at<?', (now - 7 * 86400,))
+            # Evidence that exists at the moment of the unban is neutralized at once: queued
+            # (never appended) and appended-but-unacknowledged events of this address must
+            # neither be delivered nor requeued by a later engine restart. Events accepted
+            # after the unban are untouched and count normally.
+            db.execute("""UPDATE events SET delivered=1, replay=0, appended_gen=NULL, file_end=NULL, acked=?
+                          WHERE accepted<=? AND json_extract(body,'$.source_ip')=?
+                            AND (delivered=0 OR (delivered=1 AND acked IS NULL AND appended_gen IS NOT NULL))""",
+                       (now, now, ip))
 
     def event_status(self):
         with self.connect() as db:
@@ -399,7 +410,12 @@ class Store:
             return 0, 0                      # first observation: nothing was fed to an earlier generation
         now = time.time()
         requeued = db.execute("""UPDATE events SET delivered=0, replay=1, appended_gen=NULL, file_end=NULL
-                                 WHERE delivered=1 AND acked IS NULL AND appended_gen IS NOT NULL""").rowcount
+                                 WHERE delivered=1 AND acked IS NULL AND appended_gen IS NOT NULL
+                                   AND NOT EXISTS (SELECT 1 FROM unbans WHERE unbans.ip=json_extract(events.body,'$.source_ip')
+                                                   AND unbans.at>=events.appended_at)""").rowcount
+        # An unacknowledged event that an unban covers is not requeued; it is closed as consumed
+        db.execute("""UPDATE events SET appended_gen=NULL, file_end=NULL, acked=?
+                      WHERE delivered=1 AND acked IS NULL AND appended_gen IS NOT NULL""", (now,))
         replayed = db.execute("""UPDATE events SET delivered=0, replay=1, appended_gen=NULL, file_end=NULL, acked=NULL
                                  WHERE delivered=1 AND acked IS NOT NULL AND appended_gen IS NOT NULL AND appended_at>=?
                                    AND NOT EXISTS (SELECT 1 FROM unbans WHERE unbans.ip=json_extract(events.body,'$.source_ip')
