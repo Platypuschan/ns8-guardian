@@ -34,7 +34,6 @@ ENGINE_DIGEST = 'sha256:' + 'c' * 64
 BOUNCER = 'ghcr.io/nethserver/crowdsec-firewall-bouncer:1.4.0@sha256:' + 'd' * 64
 VERSION = '0.3.0'
 LABS = '201,202'
-APPROVAL = 'https://github.com/Platypuschan/ns8-guardian/issues/77#issuecomment-5551'
 GATES = ['tests', 'ui', 'policy / Renovate config and release policy', 'images', 'publish-candidate',
          'NS8 (rocky9) / install rocky9', 'NS8 (debian13) / install debian13', 'publish-development-image']
 CRITERIA = ('| 5 | Upgrade path | log | **owner decision: rollback on node2 is waived** |\n'
@@ -53,14 +52,12 @@ def lab_result(hub='debian13', member='rocky9', digest=DIGEST, disk=True, feed=T
 
 
 class Inputs(unittest.TestCase):
-    def test_only_stable_identity_with_two_labs_and_an_owner_comment_is_accepted(self):
+    def test_only_stable_identity_with_two_labs_is_accepted(self):
         s = load()
-        s.validate_stable_inputs('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+        s.validate_stable_inputs('123', SHA, DIGEST, VERSION, LABS)
         for index, bad in ((0, '0'), (1, 'A' * 40), (2, 'sha256:xyz'), (3, '0.3.0-rc.1'), (3, 'v0.3.0'), (3, '0.3'), (3, '00.3.0'),
-                           (4, '201'), (4, '201,201'), (4, '201,x'), (4, '201,202,203,204,205'),
-                           (5, 'approved'), (5, 'https://example.org/issues/1#issuecomment-1'),
-                           (5, 'https://github.com/other/repo/issues/1#issuecomment-1')):
-            args = ['123', SHA, DIGEST, VERSION, LABS, APPROVAL]
+                           (4, '201'), (4, '201,201'), (4, '201,x'), (4, '201,202,203,204,205')):
+            args = ['123', SHA, DIGEST, VERSION, LABS]
             args[index] = bad
             with self.subTest(index=index, bad=bad), self.assertRaises(s.prerelease.Rejected):
                 s.validate_stable_inputs(*args)
@@ -242,7 +239,7 @@ class Promote(unittest.TestCase):
         s = load()
         b = Boundaries(s)
         with b.context():
-            s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+            s.promote_stable('123', SHA, DIGEST, VERSION, LABS)
         p = s.prerelease
         for tag in (VERSION, 'latest'):
             self.assertEqual(b.images[p.IMAGE + ':' + tag]['Digest'], DIGEST)
@@ -257,7 +254,7 @@ class Promote(unittest.TestCase):
         b = Boundaries(s)
         mutate(b)
         with b.context(), self.assertRaises(s.prerelease.Rejected):
-            s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+            s.promote_stable('123', SHA, DIGEST, VERSION, LABS)
         self.assertFalse(any(c[:2] == ['skopeo', 'copy'] for c in b.commands), 'no write may happen before every gate passes')
         self.assertFalse([r for r in b.requests if r[0] == 'POST'])
 
@@ -267,8 +264,6 @@ class Promote(unittest.TestCase):
         self.reject(lambda b: b.lab_meta[201].update(event='push'))
         self.reject(lambda b: b.labs[202]['cases'][0].update(status='fail'))
         self.reject(lambda b: b.labs.update({202: lab_result('debian13', 'rocky9', disk=False)}))
-        self.reject(lambda b: b.comment.update(user={'login': 'someone-else'}))
-        self.reject(lambda b: b.comment.update(body='looks good'))
         self.reject(lambda b: b.jobs.pop())
         self.reject(lambda b: setattr(b, 'criteria', ''))
         self.reject(lambda b: b.images.update({b.s.prerelease.IMAGE + ':latest': dict(Digest='sha256:' + '9' * 64)}))
@@ -278,9 +273,9 @@ class Promote(unittest.TestCase):
         s = load()
         b = Boundaries(s)
         with b.context():
-            s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+            s.promote_stable('123', SHA, DIGEST, VERSION, LABS)
             copies = sum(1 for c in b.commands if c[:2] == ['skopeo', 'copy'])
-            s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+            s.promote_stable('123', SHA, DIGEST, VERSION, LABS)
             self.assertEqual(sum(1 for c in b.commands if c[:2] == ['skopeo', 'copy']), copies)
 
 
@@ -308,9 +303,9 @@ class SecondStable(unittest.TestCase):
         with b.context():
             if expect:
                 with self.assertRaises(expect or s.prerelease.Rejected):
-                    s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+                    s.promote_stable('123', SHA, DIGEST, VERSION, LABS)
             else:
-                s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+                s.promote_stable('123', SHA, DIGEST, VERSION, LABS)
         return s, b
 
     def copies(self, b):
@@ -373,11 +368,11 @@ class SecondStable(unittest.TestCase):
         b.fail_copy = {s.prerelease.IMAGE + ':latest'}
         with b.context():
             with self.assertRaises(Exception):
-                s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+                s.promote_stable('123', SHA, DIGEST, VERSION, LABS)
             self.assertEqual((self.digest_of(b, VERSION), self.digest_of(b, 'latest')), (DIGEST, OLD))
             self.assertIsNone(b.release, 'no release before both tags are verified')
             b.fail_copy = set()
-            s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+            s.promote_stable('123', SHA, DIGEST, VERSION, LABS)
         self.assertEqual(self.digest_of(b, 'latest'), DIGEST)
 
     def test_concurrent_newer_stable_between_check_and_write_is_not_overwritten(self):
@@ -386,32 +381,9 @@ class SecondStable(unittest.TestCase):
         publish_stable(b, '0.2.9', OLD)
         b.on_login = lambda: publish_stable(b, '0.4.0', NEWER)    # another promotion lands after the first inspection
         with b.context(), self.assertRaises(s.prerelease.Rejected):
-            s.promote_stable('123', SHA, DIGEST, VERSION, LABS, APPROVAL)
+            s.promote_stable('123', SHA, DIGEST, VERSION, LABS)
         self.assertEqual(self.copies(b), [])
         self.assertEqual(self.digest_of(b, 'latest'), NEWER)
-
-
-class OwnerApproval(unittest.TestCase):
-    def approve(self, body):
-        s = load()
-        b = Boundaries(s)
-        b.comment['body'] = body
-        with b.context():
-            s.check_approval(APPROVAL, DIGEST, VERSION)
-        return s
-
-    def test_exact_tokens_are_accepted_in_ordinary_prose(self):
-        for body in ('Stable approved: %s %s' % (VERSION, DIGEST), 'ok for v%s (ghcr.io/x/guardian@%s).' % (VERSION, DIGEST),
-                     '`%s`\n`%s`' % (VERSION, DIGEST)):
-            self.approve(body)
-
-    def test_loose_substrings_do_not_count_as_naming_the_version_or_digest(self):
-        s = load()
-        for body in ('approved 10.%s.1 %s' % (VERSION, DIGEST), 'approved %s-rc.1 %s' % (VERSION, DIGEST), 'approved 0.3.01 %s' % DIGEST,
-                     'approved %s %s0' % (VERSION, DIGEST), 'approved %s %s' % (VERSION, DIGEST[:-1]),
-                     'approved %s %s' % (VERSION, DIGEST.replace('sha256:', 'sha256:f', 1)[:-1]), 'approved %s' % VERSION, 'approved %s' % DIGEST):
-            with self.subTest(body=body), self.assertRaises(s.prerelease.Rejected):
-                self.approve(body)
 
 
 class Wiring(unittest.TestCase):
@@ -422,7 +394,7 @@ class Wiring(unittest.TestCase):
             self.assertNotIn(trigger, text.split('permissions:')[0])
         self.assertIn("github.ref == 'refs/heads/main'", text)
         self.assertIn('environment: stable-release', text)
-        for line in ('CANDIDATE_RUN_ID', 'TESTED_SHA', 'MODULE_DIGEST', 'VERSION', 'LAB_RUNS', 'APPROVAL_URL'):
+        for line in ('CANDIDATE_RUN_ID', 'TESTED_SHA', 'MODULE_DIGEST', 'VERSION', 'LAB_RUNS'):
             self.assertIn(line, text)
 
     def test_prerelease_still_rejects_stable_versions(self):
