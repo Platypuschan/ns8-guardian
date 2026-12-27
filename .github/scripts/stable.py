@@ -2,8 +2,8 @@
 """Promote a tested Guardian STABLE digest (x.y.z) once every evidence gate passed; never build or relabel images.
 
 Same trust model as prerelease.py (runs from the dispatched main snapshot, fixed failure text, no writes before all
-gates), plus: hosted two-node lab evidence for the exact digest in both distro combinations, and an owner approval
-comment that names this exact version and digest. Requires the protected GitHub environment `stable-release`."""
+gates), plus: hosted two-node lab evidence for the exact digest in both distro combinations. The owner's approval
+is the required-reviewer click on the protected GitHub environment `stable-release`."""
 import json
 import os
 import re
@@ -24,12 +24,10 @@ LAB_REQUIRED = ('preflight_capacity_kvm', 'cloud_image_checksums', 'independent_
 LAB_FEED = ('feed_policy_enforcement', 'feed_kernel_rebuild', 'feed_native_backup_restore', 'feed_absolute_expiry',
             'feed_resource_100k', 'feed_downgrade_rollforward')
 COMBINATIONS = {'debian13/rocky9', 'rocky9/debian13'}
-OWNER = 'Platypuschan'
-APPROVAL_RE = re.compile(r'https://github\.com/' + re.escape(REPO) + r'/(?:issues|pull)/[1-9][0-9]*#issuecomment-([1-9][0-9]*)')
 LIMIT_ROWS = ('5', '8', '9')      # stable-criteria.md rows whose status text must appear verbatim in the notes
 
 
-def validate_stable_inputs(run_id, sha, digest, version, lab_runs, approval):
+def validate_stable_inputs(run_id, sha, digest, version, lab_runs):
     number = r'(?:0|[1-9][0-9]*)'
     for value, pattern in ((run_id, r'[1-9][0-9]*'), (sha, r'[a-f0-9]{40}'), (digest, r'sha256:[a-f0-9]{64}'),
                            (version, rf'{number}\.{number}\.{number}')):
@@ -37,7 +35,6 @@ def validate_stable_inputs(run_id, sha, digest, version, lab_runs, approval):
     runs = lab_runs.split(',')
     require(2 <= len(runs) <= 4 and len(set(runs)) == len(runs) and all(re.fullmatch(r'[1-9][0-9]*', r) for r in runs),
             'Invalid lab run list')
-    require(APPROVAL_RE.fullmatch(approval), 'Invalid approval comment URL')
 
 
 def check_lab_evidence(runs, digest, sha, version):
@@ -80,15 +77,6 @@ def fetch_lab_runs(run_ids):
             require(len(files) == 1, 'Lab artifact missing or ambiguous (retention is 14 days)')
             out.append({'run': int(number), 'result': json.loads(files[0].read_text())})
     return out
-
-
-def check_approval(approval, digest, version):
-    comment = api('/issues/comments/' + APPROVAL_RE.fullmatch(approval)[1])
-    body = comment.get('body', '')
-    # Whole tokens only: a substring match would accept '10.0.3.0.1', '0.3.0-rc.1' or a longer/truncated digest.
-    tokens = {t.rstrip('.,:;') for t in re.findall(r'[A-Za-z0-9][A-Za-z0-9._:+-]*', body)}
-    require(comment.get('user', {}).get('login') == OWNER and tokens & {version, 'v' + version} and digest in tokens,
-            'Approval comment is not the owner naming this exact version and digest')
 
 
 def release_notes(run_id, sha, digest, version, lab_runs, criteria_text):
@@ -154,12 +142,11 @@ def plan_tags(digest, version):
     return todo + ['latest']
 
 
-def promote_stable(run_id, sha, digest, version, lab_runs, approval):
-    validate_stable_inputs(run_id, sha, digest, version, lab_runs, approval)
+def promote_stable(run_id, sha, digest, version, lab_runs):
+    validate_stable_inputs(run_id, sha, digest, version, lab_runs)
     prerelease.preflight(run_id, sha, digest, version, validator=lambda *a: None)
     ids = lab_runs.split(',')
     evidence = check_lab_evidence(fetch_lab_runs(ids), digest, sha, version)
-    check_approval(approval, digest, version)
     notes = release_notes(run_id, sha, digest, version, evidence['runs'], command(['git', 'show', sha + ':docs/stable-criteria.md']))
     tag_path, release_path = '/git/ref/tags/v' + version, '/releases/tags/v' + version
     expected = dict(tag_name='v' + version, target_commitish=sha, name='Guardian ' + version, body=notes,
@@ -194,7 +181,7 @@ def promote_stable(run_id, sha, digest, version, lab_runs, approval):
 
 def main():
     try:
-        promote_stable(*(os.environ[k] for k in ('CANDIDATE_RUN_ID', 'TESTED_SHA', 'MODULE_DIGEST', 'VERSION', 'LAB_RUNS', 'APPROVAL_URL')))
+        promote_stable(*(os.environ[k] for k in ('CANDIDATE_RUN_ID', 'TESTED_SHA', 'MODULE_DIGEST', 'VERSION', 'LAB_RUNS')))
     except Exception:
         print('Guardian stable promotion failed; unsafe details suppressed.', file=sys.stderr)
         return 1

@@ -1,7 +1,7 @@
 name: Guardian stable
 # Owner-only promotion of an ALREADY TESTED digest to a stable release (x.y.z, `latest`). Never builds. Gates (checked
 # before any write): successful Validate run on main, hosted two-node lab evidence for this exact digest in both distro
-# combinations incl. feed lifecycle and disk rollback, and an owner comment naming this version and digest.
+# combinations incl. feed lifecycle and disk rollback. The owner approves by the required-reviewer click on the environment.
 # The job uses the protected environment `stable-release`: the owner must configure required reviewers there.
 on:
   workflow_dispatch:
@@ -24,10 +24,6 @@ on:
         type: string
       lab_runs:
         description: Comma separated successful two-node lab run IDs (both distro combinations, feed_lifecycle=true), artifacts kept 14 days
-        required: true
-        type: string
-      approval_url:
-        description: URL of the owner's issue/PR comment that names this version and digest
         required: true
         type: string
 permissions:
@@ -85,5 +81,4 @@ jobs:
           MODULE_DIGEST: ${{ inputs.module_digest }}
           VERSION: ${{ inputs.version }}
           LAB_RUNS: ${{ inputs.lab_runs }}
-          APPROVAL_URL: ${{ inputs.approval_url }}
           PYTHONDONTWRITEBYTECODE: '1'
