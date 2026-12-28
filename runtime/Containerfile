@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-FROM docker.io/crowdsecurity/crowdsec:v1.8.1-debian@sha256:a5575ae76abd47635b4d2b292ff0412717172bf3a95cc3cbe21f807fb934620a
+FROM docker.io/crowdsecurity/crowdsec:v1.8.3-debian@sha256:311288f1ae7dd825de9cbcdd7c5ad2174b85c3caefc88d19202f693d74d6f5dc
 ARG SOURCE_REVISION=uncommitted
 LABEL org.opencontainers.image.source="https://github.com/Platypuschan/ns8-guardian" \
       org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.title="Guardian offline engine"
+# Distribution security updates that are newer than the upstream image; the
+# CrowdSec binaries themselves stay upstream's.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && \
+    rm -rf /var/lib/apt/lists/*
 # Downloads happen only at image build time. The generated manifest records the
 # exact rules/data snapshot; rebuilding may consume a newer public Hub snapshot.
 RUN mkdir -p /etc/crowdsec /var/lib/crowdsec/data && \
