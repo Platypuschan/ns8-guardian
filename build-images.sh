@@ -11,7 +11,7 @@ if [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
 fi
 version="$(<CATALOG_VERSION)"
 crowdsec_image="${CROWDSEC_IMAGE:-${repobase}/guardian-engine:sha-${revision:0:12}}"
-bouncer_image="${CROWDSEC_FIREWALL_BOUNCER_IMAGE:-ghcr.io/nethserver/crowdsec-firewall-bouncer:1.4.0@sha256:dfe782134f51fb57783456d2ac7ce85470f667207da9c9a628182180d09f06d6}"
+bouncer_image="${CROWDSEC_FIREWALL_BOUNCER_IMAGE:-ghcr.io/nethserver/crowdsec-firewall-bouncer:1.5.2@sha256:47d276ab0ab53da330fbcf5a0923f5465136fe36a14442bbc49c7f7a08ae8358}"
 if [[ -z "${CROWDSEC_IMAGE:-}" ]]; then
     buildah bud --build-arg "SOURCE_REVISION=${revision}" -f runtime/Containerfile -t "$crowdsec_image" .
 fi
