@@ -361,3 +361,30 @@ test('no class name collides with the NS8 core global stylesheet', () => {
   walk(path.join(root, 'src'));
   assert.deepEqual([...found.entries()], [], 'class names that the NS8 core styles globally: ' + JSON.stringify([...found.entries()]));
 });
+
+test('revoked members are labelled, not counted and offer no remove action', async () => {
+  const members = [
+    { name: 'guardian1-local', local: true, revoked: 0 },
+    { name: 'office', local: false, revoked: 0 },
+    { name: 'old-host', local: false, revoked: 1 },
+  ];
+  const { instance: s, template } = mount('Members', async action => action === 'get-configuration' ? { role: 'hub' } : { members });
+  await s.load();
+  assert.equal(s.members.length, 3, 'tombstones stay visible');
+  assert.deepEqual(Array.from(s.remoteMembers, m => m.name), ['office']);
+  assert.match(template, /v-if="!m\.local && !m\.revoked"/);
+  assert.match(template, /m\.revoked \? \$t\("c\.memberRevoked"\) : \$t\("c\.memberActive"\)/);
+});
+
+test('every validation code the backend emits has a message in both locales', () => {
+  const actions = fs.readFileSync(path.join(root, '../imageroot/pypkg/cscompanion/actions.py'), 'utf8');
+  const codes = new Set();
+  for (const call of actions.matchAll(/(?<!def )\bfail\(([^\n]*)\)/g))
+    for (const literal of [...call[1].matchAll(/["']([a-z_]+)["']/g)].slice(1)) codes.add(literal[1]);
+  assert.ok(codes.has('member_exists_or_revoked') && codes.has('invalid_or_existing_source'));
+  for (const locale of ['en', 'de']) {
+    const messages = JSON.parse(fs.readFileSync(path.join(root, 'public/i18n', locale, 'translation.json'), 'utf8')).c;
+    assert.deepEqual([...codes].filter(code => !messages.err[code]).sort(), [], locale);
+    for (const key of ['memberStatus', 'memberActive', 'memberRevoked']) assert.ok(messages[key], locale + ' ' + key);
+  }
+});

@@ -123,7 +123,18 @@
       "member_exists": "A member with this name already exists",
       "invalid_source_name": "Use lowercase letters, digits and dashes",
       "invalid_module": "Enter a valid local module identity",
-      "source_exists": "This source already exists"
+      "source_exists": "This source already exists",
+      "member_exists_or_revoked": "This name is already in use or was revoked. Choose another name.",
+      "invalid_or_existing_source": "Invalid input, or a source with this name or for this module already exists.",
+      "insecure_sync_not_supported": "Synchronization without certificate verification is not supported",
+      "legacy_token_requires_reenrollment": "This is an old token. Create a new one on the hub under Members.",
+      "sync_identity_is_fixed": "The token belongs to a different member identity",
+      "invalid_private_ca": "The private CA certificate is not valid",
+      "invalid_feed_id": "Invalid source ID",
+      "configure_guardian_first": "Configure the module first",
+      "invalid_feed_configuration": "Invalid feed settings",
+      "feed_disabled_or_missing": "The source is disabled or does not exist",
+      "invalid_feed_suppression": "This exception cannot be applied"
     },
     "unknown": "Unknown / not reported",
     "pending": "Pending",
@@ -178,7 +189,10 @@
     "syncShortError": "Error",
     "noMembers": "No members connected.",
     "letsEncryptHelp": "Request a Let's Encrypt certificate for the hub host name through the NS8 Traefik.",
-    "clearSearch": "Clear search"
+    "clearSearch": "Clear search",
+    "memberStatus": "Status",
+    "memberActive": "Registered",
+    "memberRevoked": "Revoked (name cannot be reused)"
   },
   "feeds": {
     "title": "IP feeds",
