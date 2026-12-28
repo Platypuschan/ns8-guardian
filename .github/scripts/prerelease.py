@@ -114,8 +114,8 @@ def preflight(run_id, sha, digest, version, validator=None):
         'Module runtime linkage is not pinned to Guardian engine')
     recipe = command(['git', 'show', sha + ':build-images.sh'])
     bouncer = re.search(r'bouncer_image="\$\{CROWDSEC_FIREWALL_BOUNCER_IMAGE:-'
-                        r'(ghcr\.io/nethserver/crowdsec-firewall-bouncer:'
-                        r'[0-9.]+@sha256:[a-f0-9]{64})\}"', recipe)
+                        r'(ghcr\.io/platypuschan/guardian-runtime/crowdsec-firewall-bouncer'
+                        r'@sha256:[a-f0-9]{64})\}"', recipe)
     require(bouncer and runtimes[1] == bouncer[1], 'Bouncer differs from tested source pin')
     engine_digest = runtimes[0].split('@')[1]
     engine = inspect(runtimes[0])

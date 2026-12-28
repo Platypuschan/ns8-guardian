@@ -1,4 +1,5 @@
 """Real SQLite/manual-worker concurrency; systemd and nft are explicit recording seams."""
+import fake_systemd
 import os
 import tempfile
 import threading
@@ -98,7 +99,7 @@ class ConcurrentFeedRestore(unittest.TestCase):
             cfg={'role':'hub','allowlist':[]}
             # Native writer ordering is real; only external systemd/routing/kernel calls are recorded.
             with mock.patch.object(lifecycle,'prepare_dirs'),mock.patch.object(lifecycle,'module_id',return_value='guardian1'), \
-                 mock.patch.object(lifecycle,'systemctl'),mock.patch.object(lifecycle,'route'), \
+                 mock.patch.object(lifecycle,'systemctl',fake_systemd.FakeSystemd()),mock.patch.object(lifecycle,'route'), \
                  mock.patch.object(actions,'load_config',return_value=cfg), \
                  mock.patch.object(feed_jobs,'load_config',return_value=cfg), \
                  mock.patch.object(lifecycle,'apply',side_effect=lambda *a,**k:apply()):

@@ -112,6 +112,9 @@
                   <span v-if="m.local">({{ $t("c.thisHub") }})</span>
                 </cv-data-table-cell>
                 <cv-data-table-cell>{{
+                  m.revoked ? $t("c.memberRevoked") : $t("c.memberActive")
+                }}</cv-data-table-cell>
+                <cv-data-table-cell>{{
                   m.ip_address || "—"
                 }}</cv-data-table-cell>
                 <cv-data-table-cell>{{ when(m.last_push) }}</cv-data-table-cell>
@@ -120,7 +123,7 @@
                 }}</cv-data-table-cell>
                 <cv-data-table-cell>
                   <NsButton
-                    v-if="!m.local"
+                    v-if="!m.local && !m.revoked"
                     type="button"
                     kind="danger--ghost"
                     size="small"
@@ -181,13 +184,15 @@ export default {
     this.load();
   },
   computed: {
-    // same figure as the status card: registered agents, without the hub itself
+    // same figure as the status card: non-revoked agents, without the hub itself.
+    // Revoked entries stay listed: their names cannot be used again.
     remoteMembers() {
-      return this.members.filter((m) => !m.local);
+      return this.members.filter((m) => !m.local && !m.revoked);
     },
     columns() {
       return [
         this.$t("c.name"),
+        this.$t("c.memberStatus"),
         this.$t("c.address"),
         this.$t("c.lastAlert"),
         this.$t("c.lastHeartbeat"),

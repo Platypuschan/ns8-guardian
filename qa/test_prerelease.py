@@ -92,7 +92,7 @@ class RunGate(unittest.TestCase):
 
 DIGEST = 'sha256:' + 'b' * 64
 ENGINE_DIGEST = 'sha256:' + 'c' * 64
-BOUNCER = ('ghcr.io/nethserver/crowdsec-firewall-bouncer:1.4.0@sha256:' + 'd' * 64)
+BOUNCER = ('ghcr.io/platypuschan/guardian-runtime/crowdsec-firewall-bouncer@sha256:' + 'd' * 64)
 VERSION = '0.2.0-rc.3'
 
 

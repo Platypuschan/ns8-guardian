@@ -1,9 +1,52 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-FROM docker.io/crowdsecurity/crowdsec:v1.8.1-debian@sha256:a5575ae76abd47635b4d2b292ff0412717172bf3a95cc3cbe21f807fb934620a
+FROM docker.io/crowdsecurity/crowdsec:v1.8.3-debian@sha256:311288f1ae7dd825de9cbcdd7c5ad2174b85c3caefc88d19202f693d74d6f5dc AS upstream
+
+# The same CrowdSec release (and the yq it ships) rebuilt with a fixed Go
+# toolchain and dependency floors. A CrowdSec update changes base image, source
+# commit, checksum and patch together; the version check below fails otherwise.
+FROM docker.io/library/golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
+ENV CROWDSEC_COMMIT=8a7a177463d6e2a4505eed6e83a624c68319edd7 \
+    CROWDSEC_SHA256=e87d849920a3e17d99270e86fd6236851b249fbf2dffeded24970545f70a8d17 \
+    YQ_COMMIT=f2944b823f84906a127dbd29e4c2a3e60c4e550e \
+    YQ_SHA256=785a5fa7a35db485d9769c838c5558fec24db772176d7c897ad48c715f4805a7 \
+    RE2_VERSION=2023-03-01 \
+    RE2_SHA256=7a9a4824958586980926a300b4717202485c4b4115ac031822e29aa4ef207e48
+COPY runtime/security-deps-crowdsec.patch runtime/security-deps-yq.patch /tmp/
+RUN curl -fsSL -o /tmp/re2.tar.gz "https://github.com/google/re2/archive/refs/tags/${RE2_VERSION}.tar.gz" && \
+    echo "${RE2_SHA256}  /tmp/re2.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/re2.tar.gz -C /tmp && \
+    make -C "/tmp/re2-${RE2_VERSION}" -j4 && make -C "/tmp/re2-${RE2_VERSION}" install
+RUN mkdir -p /src/yq /src/crowdsec && cd /src/crowdsec && \
+    curl -fsSL -o /tmp/crowdsec.tar.gz "https://github.com/crowdsecurity/crowdsec/archive/${CROWDSEC_COMMIT}.tar.gz" && \
+    echo "${CROWDSEC_SHA256}  /tmp/crowdsec.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/crowdsec.tar.gz --strip-components=1 && \
+    git apply /tmp/security-deps-crowdsec.patch && \
+    make build BUILD_VERSION=v1.8.3 BUILD_TAG=8a7a1774 DOCKER_BUILD=1 BUILD_STATIC=1
+RUN cd /src/yq && \
+    curl -fsSL -o /tmp/yq.tar.gz "https://github.com/mikefarah/yq/archive/${YQ_COMMIT}.tar.gz" && \
+    echo "${YQ_SHA256}  /tmp/yq.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/yq.tar.gz --strip-components=1 && \
+    git apply /tmp/security-deps-yq.patch && \
+    go build -o yq .
+
+FROM upstream
 ARG SOURCE_REVISION=uncommitted
 LABEL org.opencontainers.image.source="https://github.com/Platypuschan/ns8-guardian" \
       org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.title="Guardian offline engine"
+# Distribution security updates that are newer than the upstream image.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && \
+    rm -rf /var/lib/apt/lists/*
+# Replace upstream's binaries only when the base is the release built above.
+RUN crowdsec -version 2>&1 | grep -qF 'version: v1.8.3-8a7a1774'
+COPY --from=build /src/yq/yq /src/crowdsec/cmd/crowdsec/crowdsec /src/crowdsec/cmd/crowdsec-cli/cscli /usr/local/bin/
+COPY --from=build /src/crowdsec/cmd/notification-email/notification-email \
+     /src/crowdsec/cmd/notification-file/notification-file \
+     /src/crowdsec/cmd/notification-http/notification-http \
+     /src/crowdsec/cmd/notification-sentinel/notification-sentinel \
+     /src/crowdsec/cmd/notification-slack/notification-slack \
+     /src/crowdsec/cmd/notification-splunk/notification-splunk \
+     /usr/local/lib/crowdsec/plugins/
 # Downloads happen only at image build time. The generated manifest records the
 # exact rules/data snapshot; rebuilding may consume a newer public Hub snapshot.
 RUN mkdir -p /etc/crowdsec /var/lib/crowdsec/data && \

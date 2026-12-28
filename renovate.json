@@ -18,7 +18,7 @@
         "/^build-images\\.sh$/"
       ],
       "matchStrings": [
-        "bouncer_image=\"\\$\\{CROWDSEC_FIREWALL_BOUNCER_IMAGE:-(?<depName>ghcr\\.io/nethserver/crowdsec-firewall-bouncer):(?<currentValue>[-0-9A-Za-z_.]+)(?:@(?<currentDigest>sha256:[a-fA-F0-9]{64}))?\\}\""
+        "bouncer_upstream=\"(?<depName>ghcr\\.io/nethserver/crowdsec-firewall-bouncer):(?<currentValue>[-0-9A-Za-z_.]+)(?:@(?<currentDigest>sha256:[a-fA-F0-9]{64}))?\""
       ],
       "datasourceTemplate": "docker"
     }

@@ -1,0 +1,6 @@
+{
+  "image": "ghcr.io/platypuschan/guardian-runtime/crowdsec-firewall-bouncer@sha256:a7cd8a68c2aa7f3e887f6d50f7453937243075c63ac22ff6df5742b0eda76efd",
+  "source_commit": "3688ed8ae02231879194cf012dfe9a592690f460",
+  "workflow_run": 52324673570,
+  "recipe_sha256": "baf392c2b807b9f0992f3a14367c4bf2b0087633934c951b12abd1c731aab399"
+}

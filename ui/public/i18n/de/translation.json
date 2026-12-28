@@ -123,7 +123,18 @@
       "member_exists": "Ein Mitglied mit diesem Namen existiert bereits",
       "invalid_source_name": "Kleinbuchstaben, Ziffern und Bindestriche verwenden",
       "invalid_module": "Gültige lokale Modulidentität eingeben",
-      "source_exists": "Diese Quelle existiert bereits"
+      "source_exists": "Diese Quelle existiert bereits",
+      "member_exists_or_revoked": "Dieser Name ist bereits vergeben oder wurde widerrufen. Bitte einen anderen Namen wählen.",
+      "invalid_or_existing_source": "Ungültige Eingabe, oder eine Quelle mit diesem Namen bzw. für dieses Modul existiert bereits.",
+      "insecure_sync_not_supported": "Synchronisation ohne Zertifikatsprüfung wird nicht unterstützt",
+      "legacy_token_requires_reenrollment": "Dies ist ein alter Token. Auf dem Hub unter Mitglieder einen neuen erstellen.",
+      "sync_identity_is_fixed": "Der Token gehört zu einer anderen Mitgliedsidentität",
+      "invalid_private_ca": "Das private CA-Zertifikat ist ungültig",
+      "invalid_feed_id": "Ungültige Quellen-ID",
+      "configure_guardian_first": "Zuerst das Modul konfigurieren",
+      "invalid_feed_configuration": "Ungültige Feed-Einstellungen",
+      "feed_disabled_or_missing": "Die Quelle ist deaktiviert oder nicht vorhanden",
+      "invalid_feed_suppression": "Diese Ausnahme kann nicht angewendet werden"
     },
     "unknown": "Unbekannt / nicht gemeldet",
     "pending": "Ausstehend",
@@ -178,7 +189,10 @@
     "syncShortError": "Fehler",
     "noMembers": "Keine Mitglieder verbunden.",
     "letsEncryptHelp": "Fordert über das NS8-Traefik ein Let's-Encrypt-Zertifikat für den Hub-Hostnamen an.",
-    "clearSearch": "Suche leeren"
+    "clearSearch": "Suche leeren",
+    "memberStatus": "Status",
+    "memberActive": "Registriert",
+    "memberRevoked": "Widerrufen (Name nicht wiederverwendbar)"
   },
   "feeds": {
     "title": "IP-Feeds",

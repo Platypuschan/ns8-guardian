@@ -48,7 +48,9 @@ for (const [file, expectedCount] of fixtures) {
 
 const runtimeSource = await fs.readFile('runtime/Containerfile', 'utf8');
 const runtimeDeps = (await extractDockerfile(runtimeSource, 'runtime/Containerfile', {})).deps;
-assert.equal(runtimeDeps.length, 1);
+// base image (first FROM) and the Go builder that rebuilds its binaries
+assert.deepEqual(runtimeDeps.filter(d => d.depName !== 'upstream').map(d => d.depName),
+  ['docker.io/crowdsecurity/crowdsec', 'docker.io/library/golang']);
 assert.equal(runtimeDeps[0].depName, 'docker.io/crowdsecurity/crowdsec');
 assert.ok(runtimeSource.includes(`${runtimeDeps[0].depName}:${runtimeDeps[0].currentValue}@${runtimeDeps[0].currentDigest}`));
 assert.match(runtimeDeps[0].currentDigest, /^sha256:[a-f0-9]{64}$/);

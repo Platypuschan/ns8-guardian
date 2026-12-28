@@ -334,7 +334,8 @@ def update_module(_request):
 def restore_module(request):
     lifecycle.prepare_dirs()
     module=lifecycle.module_id()
-    lifecycle.systemctl('stop',module+'-feeds.timer',module+'-feeds.service',module+'-sync.service',module+'-gateway.service',module+'-bouncer.service',module+'.service',check=False)
+    # Every writer must be proven stopped before a database is replaced
+    lifecycle.stop_writers_confirmed([module+'-feeds.timer',module+'-feeds.service',module+'-sync.service',module+'-gateway.service',module+'-bouncer.service',module+'.service'])
     if (state_dir() / 'feeds.db').exists() or (state_dir() / 'backup/feeds.db').exists():
         from .feed_jobs import operation_lock
         with operation_lock(state_dir(), blocking=True):

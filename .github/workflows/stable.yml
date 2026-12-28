@@ -81,4 +81,5 @@ jobs:
           MODULE_DIGEST: ${{ inputs.module_digest }}
           VERSION: ${{ inputs.version }}
           LAB_RUNS: ${{ inputs.lab_runs }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
           PYTHONDONTWRITEBYTECODE: '1'

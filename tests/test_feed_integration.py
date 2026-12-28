@@ -1,4 +1,5 @@
 import json
+import fake_systemd
 import os
 from pathlib import Path
 import sqlite3
@@ -86,11 +87,12 @@ class FeedLifecycleTests(unittest.TestCase):
     def test_restore_stops_feed_timer_and_writer_before_database_copy(self):
         calls = []
         with mock.patch.object(lifecycle,'prepare_dirs'), mock.patch.object(lifecycle,'module_id',return_value='guardian1'), \
-             mock.patch.object(lifecycle,'systemctl',side_effect=lambda *a,**k: calls.append(a)), \
+             mock.patch.object(lifecycle,'systemctl',fake_systemd.FakeSystemd(calls=calls)), \
              mock.patch.object(lifecycle,'restore_database',side_effect=lambda: calls.append(('copy',))), \
              mock.patch.object(actions,'load_config',return_value={'role':''}):
             actions.restore_module({})
         stopped = calls[0]
+        self.assertEqual(stopped[0], 'stop')
         self.assertIn('guardian1-feeds.timer', stopped)
         self.assertIn('guardian1-feeds.service', stopped)
         self.assertEqual(calls[-1], ('copy',))
@@ -106,7 +108,7 @@ class FeedLifecycleTests(unittest.TestCase):
             finally:locked.pop()
         with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {'AGENT_STATE_DIR':td}), \
              mock.patch.object(lifecycle,'prepare_dirs'),mock.patch.object(lifecycle,'module_id',return_value='guardian1'), \
-             mock.patch.object(lifecycle,'systemctl'),mock.patch.object(actions,'load_config',return_value={'role':''}), \
+             mock.patch.object(lifecycle,'systemctl',fake_systemd.FakeSystemd()),mock.patch.object(actions,'load_config',return_value={'role':''}), \
              mock.patch('cscompanion.feed_jobs.operation_lock',side_effect=lock), \
              mock.patch.object(lifecycle,'restore_database',side_effect=lambda:self.assertEqual(locked,[True])):
             (Path(td)/'backup').mkdir();(Path(td)/'backup/feeds.db').touch()
