@@ -1,0 +1,62 @@
+name: Publish rebuilt firewall bouncer candidate
+
+# Branch candidate of runtime/bouncer/: builds, scans and publishes an immutable
+# sha-<commit> tag so that a pull request can pin and test the digest
+# before the merge. It never writes a release or branch tag. Publication from
+# main stays with bouncer-runtime.yml.
+on:
+  push:
+    branches-ignore: [main]
+    paths: ['runtime/bouncer/**', '.github/workflows/runtime-candidate.yml']
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: bouncer-candidate-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    if: github.repository == 'Platypuschan/ns8-guardian'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y buildah skopeo
+      - name: Build
+        run: |
+          set -Eeuo pipefail
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/guardian-runtime/crowdsec-firewall-bouncer:sha-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
+          buildah build --layers --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t localhost/runtime-candidate -f runtime/bouncer/Containerfile runtime/bouncer
+          mkdir scan && chmod 755 scan
+          buildah push localhost/runtime-candidate docker-archive:scan/image.tar:scan:latest
+      - name: Scan the archive that will be published (no fixable HIGH or CRITICAL)
+        env:
+          TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+        run: |
+          sha256sum scan/image.tar | tee -a "$GITHUB_STEP_SUMMARY"
+          docker run --rm -v "$PWD/scan:/work:ro" "$TRIVY_IMAGE" image --input /work/image.tar \
+            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+      - name: Publish without overwriting and read back
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          printf '%s' "$GH_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if existing="$(skopeo inspect --raw "docker://$IMAGE" 2>&1)"; then
+            echo "::error::$IMAGE already exists; candidates are never overwritten." >&2
+            exit 1
+          elif ! grep -q 'manifest unknown' <<<"$existing"; then
+            echo "$existing" >&2
+            exit 1
+          fi
+          skopeo copy --digestfile digest docker-archive:scan/image.tar:scan:latest "docker://$IMAGE"
+          digest="$(cat digest)"
+          [[ "$(skopeo inspect "docker://${IMAGE%:*}@$digest" --format '{{index .Labels "org.opencontainers.image.revision"}}')" == "$GITHUB_SHA" ]]
+          echo "Candidate: ${IMAGE%:*}@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
