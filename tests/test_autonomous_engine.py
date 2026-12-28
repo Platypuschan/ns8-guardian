@@ -2,6 +2,7 @@
 --network none Podman namespace; never host nft/network operations.
 Run: CROWDSEC_TEST_IMAGE=localhost/ns8-hybrid-engine:working PYTHONPATH=imageroot/pypkg python3 tests/test_autonomous_engine.py
 """
+import pathlib
 import datetime as dt
 import json
 import os
@@ -15,7 +16,9 @@ from unittest.mock import patch
 from cscompanion import common, render, hybrid, sync
 
 IMAGE=os.environ.get('CROWDSEC_TEST_IMAGE',os.environ.get('HYBRID_ENGINE_IMAGE','localhost/ns8-hybrid-engine:working'))
-BOUNCER=os.environ.get('BOUNCER_IMAGE','ghcr.io/nethserver/crowdsec-firewall-bouncer:1.5.2')
+# default: the bouncer the module ships
+BOUNCER=os.environ.get('BOUNCER_IMAGE') or json.loads(
+    (pathlib.Path(__file__).resolve().parents[1]/'runtime/bouncer/published.json').read_text())['image']
 ROOT=Path(__file__).resolve().parents[1]
 
 

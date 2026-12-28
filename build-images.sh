@@ -11,7 +11,11 @@ if [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
 fi
 version="$(<CATALOG_VERSION)"
 crowdsec_image="${CROWDSEC_IMAGE:-${repobase}/guardian-engine:sha-${revision:0:12}}"
-bouncer_image="${CROWDSEC_FIREWALL_BOUNCER_IMAGE:-ghcr.io/nethserver/crowdsec-firewall-bouncer:1.5.2@sha256:47d276ab0ab53da330fbcf5a0923f5465136fe36a14442bbc49c7f7a08ae8358}"
+# Upstream release that runtime/bouncer/ rebuilds with fixed dependencies (tracked by Renovate). The module
+# ships the scanned candidate recorded in runtime/bouncer/published.json.
+# shellcheck disable=SC2034
+bouncer_upstream="ghcr.io/nethserver/crowdsec-firewall-bouncer:1.5.2@sha256:47d276ab0ab53da330fbcf5a0923f5465136fe36a14442bbc49c7f7a08ae8358"
+bouncer_image="${CROWDSEC_FIREWALL_BOUNCER_IMAGE:-ghcr.io/platypuschan/guardian-runtime/crowdsec-firewall-bouncer@sha256:a7cd8a68c2aa7f3e887f6d50f7453937243075c63ac22ff6df5742b0eda76efd}"
 if [[ -z "${CROWDSEC_IMAGE:-}" ]]; then
     buildah bud --build-arg "SOURCE_REVISION=${revision}" -f runtime/Containerfile -t "$crowdsec_image" .
 fi

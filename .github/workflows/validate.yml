@@ -156,7 +156,7 @@ jobs:
           trap 'buildah rm "$builder" >/dev/null' EXIT
           images="$(buildah inspect --format '{{index .OCIv1.Config.Labels "org.nethserver.images"}}' "$builder")"
           bouncer="${images#* }"
-          [[ "$bouncer" =~ ^ghcr.io/nethserver/crowdsec-firewall-bouncer:[^[:space:]]+@sha256:[a-f0-9]{64}$ ]]
+          [[ "$bouncer" =~ ^ghcr.io/platypuschan/guardian-runtime/crowdsec-firewall-bouncer@sha256:[a-f0-9]{64}$ ]]
           buildah config --label "org.nethserver.images=ghcr.io/platypuschan/guardian-engine@$engine_digest $bouncer" "$builder"
           buildah commit "$builder" localhost/guardian-metadata-bound
           buildah push localhost/guardian-metadata-bound "docker://$module"
