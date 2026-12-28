@@ -236,6 +236,14 @@ also shares bans between NS8 hosts (coordinator, permanent bans, ntfy
 notifications). Use one of them per host; running both doubles detection and
 lets two modules manage Samba's audit level.
 
+## Rebuilt runtime binaries
+
+`runtime/bouncer/` takes the NethServer firewall bouncer image and replaces the
+binary with the same release rebuilt on a fixed Go toolchain and dependencies.
+The `bouncer-runtime` workflow publishes it; the module uses it once its digest
+is the default of `bouncer_image` in `build-images.sh`. For a lab build set
+`CROWDSEC_FIREWALL_BOUNCER_IMAGE`.
+
 ## Development and tests
 
 ```bash

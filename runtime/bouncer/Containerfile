@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# NethServer firewall bouncer image with the same bouncer source rebuilt on a
+# fixed Go toolchain and dependency floors. Image configuration, paths and file
+# mode stay upstream's. Drop this directory once NethServer publishes an image
+# that passes the vulnerability scan itself.
+FROM ghcr.io/nethserver/crowdsec-firewall-bouncer:1.5.2@sha256:47d276ab0ab53da330fbcf5a0923f5465136fe36a14442bbc49c7f7a08ae8358 AS upstream
+
+FROM docker.io/library/golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
+# cs-firewall-bouncer v0.0.38, the release NethServer 1.5.2 ships
+ENV COMMIT=20bd97a219259190229261b601e9f722178ac40d \
+    SHA256=497ab155b46c830de9e0b29a4e093bf3bce95ee63acb53b6ebe29226ff362942
+WORKDIR /src
+COPY security-deps.patch /tmp/security-deps.patch
+RUN curl -fsSL -o /tmp/src.tar.gz "https://github.com/crowdsecurity/cs-firewall-bouncer/archive/${COMMIT}.tar.gz" && \
+    echo "${SHA256}  /tmp/src.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/src.tar.gz --strip-components=1 && \
+    git apply /tmp/security-deps.patch && \
+    make binary BUILD_VERSION=v0.0.38 BUILD_TAG="${COMMIT}" BUILD_TIMESTAMP=2026-09-17_13:33:31
+
+FROM upstream
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client
+COPY --from=build --chmod=0750 /src/crowdsec-firewall-bouncer /usr/local/bin/crowdsec-firewall-bouncer

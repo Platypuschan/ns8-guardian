@@ -1,0 +1,40 @@
+name: Build the rebuilt firewall bouncer image
+
+# Runs after every change of runtime/bouncer/ and on demand. It only publishes
+# the image and prints the reference. A person pins it as the default of
+# bouncer_image in build-images.sh and raises CATALOG_VERSION in a pull request,
+# so that the module tests run against it.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['runtime/bouncer/**']
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: bouncer-runtime
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: sudo apt-get update && sudo apt-get install -y buildah skopeo
+      - name: Build and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          base="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/guardian-runtime/crowdsec-firewall-bouncer"
+          tag="$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          printf '%s' "$GH_TOKEN" | buildah login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          buildah build --layers -t "$base:$tag" -f runtime/bouncer/Containerfile runtime/bouncer
+          buildah push "$base:$tag" "docker://$base:$tag"
+          digest="$(skopeo inspect "docker://$base:$tag" --format '{{.Digest}}')"
+          [[ "$digest" == sha256:* ]] || exit 66
+          echo "Pin as bouncer_image default in build-images.sh: $base@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
