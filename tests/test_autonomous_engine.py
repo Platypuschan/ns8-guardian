@@ -15,7 +15,7 @@ from unittest.mock import patch
 from cscompanion import common, render, hybrid, sync
 
 IMAGE=os.environ.get('CROWDSEC_TEST_IMAGE',os.environ.get('HYBRID_ENGINE_IMAGE','localhost/ns8-hybrid-engine:working'))
-BOUNCER=os.environ.get('BOUNCER_IMAGE','ghcr.io/nethserver/crowdsec-firewall-bouncer:1.4.0')
+BOUNCER=os.environ.get('BOUNCER_IMAGE','ghcr.io/nethserver/crowdsec-firewall-bouncer:1.5.2')
 ROOT=Path(__file__).resolve().parents[1]
 
 
