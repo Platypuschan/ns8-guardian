@@ -180,8 +180,7 @@ approval.
 ## Install
 
 The module is rootful (it manages host nftables tables) and allows one instance
-per node. It is not in the module catalog yet; there is no stable release of
-this hybrid version.
+per node.
 
 This branch is a development candidate, not a published install reference.
 Build and validate it before installation in an isolated lab. For an existing
